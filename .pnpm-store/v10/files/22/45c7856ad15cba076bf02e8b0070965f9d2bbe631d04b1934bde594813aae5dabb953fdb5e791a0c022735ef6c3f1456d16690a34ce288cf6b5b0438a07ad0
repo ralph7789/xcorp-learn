@@ -1,0 +1,276 @@
+import { assertUnstoredPropertiesRemovable, resolveStoreConfig } from "../components/store.js";
+import { yieldToEventLoop } from "../utils.js";
+import { estimateJsonLength } from "./binary-codec.js";
+// The store configuration saved in a snapshot replaces the one given to `create`, so that the documents inserted
+// after loading are stored the same way as the ones in the snapshot. Snapshots saved before the option existed keep
+// the configuration of the database they are loaded into. Every cache derives from the loaded data, so it is cleared.
+function loadStoreSettings(zbsearch, data) {
+	if (data.store) {
+		zbsearch.store = resolveStoreConfig(data.store);
+	}
+	zbsearch.caches = {};
+}
+// The store settings the database will have once `data` is loaded (see loadStoreSettings).
+function loadedStoreSettings(zbsearch, data) {
+	return data.store ? resolveStoreConfig(data.store) : zbsearch.store;
+}
+export const CHUNKED_FORMAT_VERSION = 2;
+export const DEFAULT_CHUNK_SIZE = 512 * 1024;
+const MAX_KEYS_TO_DESCEND = 32;
+export function isChunkedRawData(data) {
+	return typeof data === "object" && data !== null && typeof data.version === "number" && Array.isArray(data.chunks);
+}
+function isPlainRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function splitArray(value, chunkSize, chunks) {
+	let start = 0;
+	let emitted = 0;
+	while (start < value.length) {
+		let end = start;
+		let length = 2;
+		while (end < value.length) {
+			// Measure without serializing: a single huge element must not be stringified just to learn its size.
+			const pieceLength = isOmitted(value[end]) ? 4 : estimateJsonLength(value[end], chunkSize);
+			if (length + pieceLength + 1 > chunkSize && end > start) break;
+			length += pieceLength + 1;
+			end++;
+		}
+		chunks.push(JSON.stringify(value.slice(start, end)));
+		emitted++;
+		start = end;
+	}
+	return emitted;
+}
+function splitRecord(value, chunkSize, chunks) {
+	const keys = Object.keys(value);
+	let start = 0;
+	let emitted = 0;
+	while (start < keys.length) {
+		const slice = {};
+		let length = 2;
+		let end = start;
+		while (end < keys.length) {
+			const key = keys[end];
+			if (isOmitted(value[key])) {
+				end++;
+				continue;
+			}
+			const cost = estimateJsonLength(value[key], chunkSize) + key.length + 4;
+			if (length + cost > chunkSize && end > start) break;
+			slice[key] = value[key];
+			length += cost;
+			end++;
+		}
+		if (end === start) end++;
+		chunks.push(JSON.stringify(slice));
+		emitted++;
+		start = end;
+	}
+	return emitted;
+}
+// Values JSON.stringify leaves out of objects (and turns into null in arrays).
+function isOmitted(value) {
+	const type = typeof value;
+	return type === "undefined" || type === "function" || type === "symbol";
+}
+function hasToJSON(value) {
+	return typeof value?.toJSON === "function";
+}
+function splitValue(value, path, chunkSize, chunks, parts) {
+	if (isOmitted(value)) return;
+	// Estimate the size by walking the value (stopping once it passes chunkSize) and only stringify values that
+	// are known to be small, or that cannot be split. Stringifying a whole docs or vector subtree just to measure
+	// it is what used to hit V8's maximum string length on large indexes.
+	if (hasToJSON(value) || estimateJsonLength(value, chunkSize) <= chunkSize) {
+		const serialized = JSON.stringify(value);
+		if (serialized === undefined) return;
+		parts.push({
+			p: path,
+			k: "value",
+			n: 1
+		});
+		chunks.push(serialized);
+		return;
+	}
+	if (Array.isArray(value)) {
+		const n = splitArray(value, chunkSize, chunks);
+		parts.push({
+			p: path,
+			k: "array",
+			n
+		});
+		return;
+	}
+	if (isPlainRecord(value)) {
+		const keys = Object.keys(value);
+		if (keys.length <= MAX_KEYS_TO_DESCEND) {
+			for (const key of keys) {
+				splitValue(value[key], [...path, key], chunkSize, chunks, parts);
+			}
+			return;
+		}
+		const n = splitRecord(value, chunkSize, chunks);
+		parts.push({
+			p: path,
+			k: "record",
+			n
+		});
+		return;
+	}
+	const serialized = JSON.stringify(value);
+	if (serialized === undefined) return;
+	parts.push({
+		p: path,
+		k: "value",
+		n: 1
+	});
+	chunks.push(serialized);
+}
+export function toChunkedRawData(raw, chunkSize = DEFAULT_CHUNK_SIZE) {
+	if (!Number.isInteger(chunkSize) || chunkSize < 1024) {
+		throw new TypeError(`chunkSize must be an integer of at least 1024, got "${chunkSize}"`);
+	}
+	const chunks = [];
+	const parts = [];
+	splitValue(raw, [], chunkSize, chunks, parts);
+	const header = {
+		v: CHUNKED_FORMAT_VERSION,
+		parts
+	};
+	chunks.unshift(JSON.stringify(header));
+	return {
+		version: CHUNKED_FORMAT_VERSION,
+		chunks
+	};
+}
+export function stringifyChunked(data) {
+	return data.chunks.join("\n");
+}
+export function parseChunked(text) {
+	const chunks = text.split("\n");
+	const header = JSON.parse(chunks[0]);
+	return {
+		version: header.v,
+		chunks
+	};
+}
+function containerAt(root, path) {
+	let node = root;
+	const full = ["root", ...path];
+	for (let i = 0; i < full.length - 1; i++) {
+		const key = full[i];
+		if (!isPlainRecord(node[key])) node[key] = {};
+		node = node[key];
+	}
+	return {
+		parent: node,
+		key: full[full.length - 1]
+	};
+}
+function beginPart(root, part) {
+	const { parent, key } = containerAt(root, part.p);
+	if (part.k === "value") return {
+		parent,
+		key,
+		target: null
+	};
+	const target = part.k === "array" ? [] : {};
+	parent[key] = target;
+	return {
+		parent,
+		key,
+		target
+	};
+}
+function applyPiece(slot, part, piece) {
+	if (part.k === "value") {
+		slot.parent[slot.key] = piece;
+		return;
+	}
+	if (part.k === "array") {
+		const target = slot.target;
+		for (const item of piece) target.push(item);
+		return;
+	}
+	Object.assign(slot.target, piece);
+}
+function readHeader(data) {
+	if (data.version !== CHUNKED_FORMAT_VERSION) {
+		throw new TypeError(`unsupported chunked index version ${data.version}, this build understands ${CHUNKED_FORMAT_VERSION}`);
+	}
+	if (!data.chunks.length) {
+		throw new TypeError("chunked index is empty");
+	}
+	return JSON.parse(data.chunks[0]);
+}
+export function fromChunkedRawData(data) {
+	const header = readHeader(data);
+	const root = {};
+	let cursor = 1;
+	for (const part of header.parts) {
+		const slot = beginPart(root, part);
+		for (let i = 0; i < part.n; i++) {
+			applyPiece(slot, part, JSON.parse(data.chunks[cursor++]));
+		}
+	}
+	return root["root"];
+}
+export async function fromChunkedRawDataAsync(data) {
+	const header = readHeader(data);
+	const root = {};
+	let cursor = 1;
+	for (const part of header.parts) {
+		const slot = beginPart(root, part);
+		for (let i = 0; i < part.n; i++) {
+			applyPiece(slot, part, JSON.parse(data.chunks[cursor++]));
+			if (cursor < data.chunks.length) await yieldToEventLoop();
+		}
+	}
+	return root["root"];
+}
+export function load(zbsearch, raw) {
+	const data = isChunkedRawData(raw) ? fromChunkedRawData(raw) : raw;
+	const previousIdStore = zbsearch.internalDocumentIDStore.save(zbsearch.internalDocumentIDStore);
+	zbsearch.internalDocumentIDStore.load(zbsearch, data.internalDocumentIDStore);
+	const index = zbsearch.index.load(zbsearch.internalDocumentIDStore, data.index, zbsearch.indexes);
+	assertUnstoredPropertiesRemovable(zbsearch, index, loadedStoreSettings(zbsearch, data), previousIdStore);
+	zbsearch.data.index = index;
+	zbsearch.data.docs = zbsearch.documentsStore.load(zbsearch.internalDocumentIDStore, data.docs);
+	zbsearch.data.sorting = zbsearch.sorter.load(zbsearch.internalDocumentIDStore, data.sorting);
+	zbsearch.data.pinning = zbsearch.pinning.load(zbsearch.internalDocumentIDStore, data.pinning);
+	zbsearch.tokenizer.language = data.language;
+	loadStoreSettings(zbsearch, data);
+}
+export async function loadAsync(zbsearch, raw) {
+	const data = isChunkedRawData(raw) ? await fromChunkedRawDataAsync(raw) : raw;
+	const previousIdStore = zbsearch.internalDocumentIDStore.save(zbsearch.internalDocumentIDStore);
+	zbsearch.internalDocumentIDStore.load(zbsearch, data.internalDocumentIDStore);
+	await yieldToEventLoop();
+	const index = zbsearch.index.loadAsync ? await zbsearch.index.loadAsync(zbsearch.internalDocumentIDStore, data.index, zbsearch.indexes) : zbsearch.index.load(zbsearch.internalDocumentIDStore, data.index, zbsearch.indexes);
+	assertUnstoredPropertiesRemovable(zbsearch, index, loadedStoreSettings(zbsearch, data), previousIdStore);
+	zbsearch.data.index = index;
+	await yieldToEventLoop();
+	zbsearch.data.docs = zbsearch.documentsStore.load(zbsearch.internalDocumentIDStore, data.docs);
+	await yieldToEventLoop();
+	zbsearch.data.sorting = zbsearch.sorter.loadAsync ? await zbsearch.sorter.loadAsync(zbsearch.internalDocumentIDStore, data.sorting) : zbsearch.sorter.load(zbsearch.internalDocumentIDStore, data.sorting);
+	await yieldToEventLoop();
+	zbsearch.data.pinning = zbsearch.pinning.load(zbsearch.internalDocumentIDStore, data.pinning);
+	zbsearch.tokenizer.language = data.language;
+	loadStoreSettings(zbsearch, data);
+}
+export function save(zbsearch, options) {
+	const raw = {
+		internalDocumentIDStore: zbsearch.internalDocumentIDStore.save(zbsearch.internalDocumentIDStore),
+		index: zbsearch.index.save(zbsearch.data.index),
+		docs: zbsearch.documentsStore.save(zbsearch.data.docs),
+		sorting: zbsearch.sorter.save(zbsearch.data.sorting),
+		pinning: zbsearch.pinning.save(zbsearch.data.pinning),
+		language: zbsearch.tokenizer.language,
+		...zbsearch.store ? { store: zbsearch.store } : {}
+	};
+	if (options?.format !== "chunked") return raw;
+	return toChunkedRawData(raw, options.chunkSize ?? DEFAULT_CHUNK_SIZE);
+}
+
+//# sourceMappingURL=serialization.js.map

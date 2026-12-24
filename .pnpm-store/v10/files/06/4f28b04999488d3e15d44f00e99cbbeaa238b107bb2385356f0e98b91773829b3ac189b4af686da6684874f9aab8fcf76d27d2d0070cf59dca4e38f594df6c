@@ -1,0 +1,39 @@
+"use client";
+import * as React from "react";
+import { LightboxCaptionDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxContext } from "./lightbox-context.js";
+import { ignoreStateAttribute } from "./lightbox-state-attributes.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-caption.js
+const captionStateAttributesMapping = {
+	index: ignoreStateAttribute,
+	hasCaption: (value) => value ? { "data-has-caption": "" } : null
+};
+const LightboxCaption = React.forwardRef(function LightboxCaption2(props, forwardedRef) {
+	const { render, children: fallback, ...elementProps } = props;
+	const { activeIndex, captionsRef, subscribeCaptions } = useLightboxContext();
+	const getCaption = React.useCallback(() => captionsRef.current.get(activeIndex), [captionsRef, activeIndex]);
+	const caption = React.useSyncExternalStore(subscribeCaptions, getCaption, getCaption);
+	const registryEmpty = React.useSyncExternalStore(subscribeCaptions, () => captionsRef.current.size === 0, () => true);
+	const content = caption !== void 0 ? caption : registryEmpty ? fallback : void 0;
+	const hasCaption = content !== void 0 && content !== null;
+	const state = React.useMemo(() => ({
+		index: activeIndex,
+		hasCaption
+	}), [activeIndex, hasCaption]);
+	return useRender({
+		render,
+		ref: forwardedRef,
+		state,
+		stateAttributesMapping: captionStateAttributesMapping,
+		props: mergeProps({
+			[LightboxCaptionDataAttributes.caption]: "",
+			"aria-live": "polite",
+			"aria-atomic": true
+		}, elementProps, { children: hasCaption ? content : null }),
+		defaultTagName: "div"
+	});
+});
+LightboxCaption.displayName = "LightboxCaption";
+export { LightboxCaption };

@@ -1,0 +1,2 @@
+import { n as remarkCodeTab, t as RemarkCodeTabOptions } from "../remark-code-tab-Bp3EItqr.js";
+export { RemarkCodeTabOptions, remarkCodeTab };

@@ -1,0 +1,83 @@
+import { LightboxContentCssVars } from "./lightbox-css-vars.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/zoom-chrome.js
+function uniformScaleFromTransform(transform) {
+	if (!transform || transform === "none") return null;
+	try {
+		const m = new DOMMatrixReadOnly(transform);
+		return Math.hypot(m.a, m.b);
+	} catch {
+		return null;
+	}
+}
+function zoomProgressFromScale(scale, minZoom, maxZoom) {
+	const range = Math.max(.01, Math.min(maxZoom, minZoom + 1) - minZoom);
+	return Math.min(1, Math.max(0, (scale - minZoom) / range));
+}
+function bindZoomChrome(opts) {
+	const { controller, dialogElement: el, minZoom, maxZoom, isActive } = opts;
+	if (!isActive || !el) return () => {};
+	const progressVar = LightboxContentCssVars.zoomProgress;
+	let holdZoomed = false;
+	let writtenZoomed = null;
+	let raf = 0;
+	const publish = (scale, phaseAnimatingZoom) => {
+		const progress = zoomProgressFromScale(scale, minZoom, maxZoom);
+		const committedProgress = zoomProgressFromScale(controller.getSnapshot().zoom, minZoom, maxZoom);
+		let zoomed;
+		let progressValue;
+		if (progress > 0 || committedProgress > 0) {
+			holdZoomed = true;
+			zoomed = true;
+			progressValue = String(progress);
+		} else if (phaseAnimatingZoom && holdZoomed) {
+			zoomed = true;
+			progressValue = "0";
+		} else {
+			holdZoomed = false;
+			zoomed = false;
+			progressValue = null;
+		}
+		if (zoomed !== writtenZoomed) {
+			writtenZoomed = zoomed;
+			if (zoomed) el.setAttribute("data-zoomed", "");
+			else el.removeAttribute("data-zoomed");
+		}
+		const applied = el.style.getPropertyValue(progressVar);
+		if ((progressValue ?? "") !== applied) {
+			if (progressValue == null) el.style.removeProperty(progressVar);
+			else el.style.setProperty(progressVar, progressValue);
+		}
+	};
+	const zoomAnimates = () => {
+		const phase = controller.getPhase();
+		return (phase === "settling" || phase === "discrete") && controller.getAnimatesZoom();
+	};
+	const tick = () => {
+		if (!zoomAnimates()) {
+			publish(controller.getPose().zoom, false);
+			return;
+		}
+		let live = controller.getLiveAnimatedZoom();
+		if (live == null) {
+			const wrapper = opts.wrapperElement ?? null;
+			live = wrapper ? uniformScaleFromTransform(getComputedStyle(wrapper).transform) : null;
+		}
+		publish(live ?? minZoom, true);
+		raf = requestAnimationFrame(tick);
+	};
+	const onVisual = () => {
+		cancelAnimationFrame(raf);
+		if (zoomAnimates()) {
+			tick();
+			return;
+		}
+		publish(controller.getPose().zoom, false);
+	};
+	onVisual();
+	const unsub = controller.subscribeVisual(onVisual);
+	return () => {
+		unsub();
+		cancelAnimationFrame(raf);
+	};
+}
+export { bindZoomChrome, zoomProgressFromScale };

@@ -1,0 +1,3 @@
+import { n as HeadingHookContext, t as HeadingHook } from "../heading-id-B9-ORhF1.js";
+import { n as rehypeHeading, r as remarkHeading, t as RemarkHeadingOptions } from "../remark-heading-Dx9b7wJP.js";
+export { type HeadingHook, type HeadingHookContext, RemarkHeadingOptions, rehypeHeading, remarkHeading };

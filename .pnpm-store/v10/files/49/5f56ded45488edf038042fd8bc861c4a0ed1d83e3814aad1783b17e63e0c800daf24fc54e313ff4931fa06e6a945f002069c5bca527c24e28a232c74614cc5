@@ -1,0 +1,83 @@
+import type { AnyDocument, GeosearchDistanceUnit, Optional, SearchableValue, TokenScore } from './types.js';
+export declare const isServer: boolean;
+/**
+ * This value can be increased up to 100_000
+ * But i don't know if this value change from nodejs to nodejs
+ * So I will keep a safer value here.
+ */
+export declare const MAX_ARGUMENT_FOR_STACK = 65535;
+/**
+ * This method is needed to used because of issues like: https://github.com/oramasearch/orama/issues/301
+ * that issue is caused because the array that is pushed is huge (>100k)
+ *
+ * @example
+ * ```ts
+ * safeArrayPush(myArray, [1, 2])
+ * ```
+ */
+export declare function safeArrayPush<T>(arr: T[], newArr: T[]): void;
+export declare function sprintf(template: string, ...args: Array<string | number>): string;
+export declare function formatBytes(bytes: number, decimals?: number): string;
+export declare function isInsideWebWorker(): boolean;
+export declare function isInsideNode(): boolean;
+export declare function getNanosecondTimeViaPerformance(): bigint;
+export declare function formatNanoseconds(value: number | bigint): string;
+export declare function getNanosecondsTime(): bigint;
+export declare function uniqueId(): string;
+export declare function getOwnProperty<T = unknown>(object: Record<string, T>, property: string): T | undefined;
+export declare function getTokenFrequency(token: string, tokens: string[]): number;
+export declare function insertSortedValue(arr: TokenScore[], el: TokenScore, compareFn?: typeof sortTokenScorePredicate): TokenScore[];
+export declare function sortTokenScorePredicate(a: TokenScore, b: TokenScore): number;
+export declare function sortTokenScores(tokenScores: TokenScore[]): TokenScore[];
+export declare function intersect<T>(arrays: Array<readonly T[]>): T[];
+export declare function getDocumentProperties(doc: AnyDocument, paths: string[]): Record<string, SearchableValue>;
+export declare function getNested<T = SearchableValue>(obj: object, path: string): Optional<T>;
+export declare function flattenObject(obj: object, prefix?: string): AnyDocument;
+export declare function convertDistanceToMeters(distance: number, unit: GeosearchDistanceUnit): number;
+/**
+ * A copy of the document `obj` with the own properties `descriptors`, keeping the prototype of `obj`.
+ *
+ * When the class of `obj` has accessors or methods, a plain copy may break them: they can read `#private` fields
+ * (or internal slots) that only the instance has. The copy is then wrapped in a view that reads what it inherits
+ * from the instance (see `createDocumentView`), so its getters and methods keep working. The view keeps the instance
+ * referenced, with all its data, including the properties the copy leaves out: for such documents, leaving
+ * properties out of the documents store hides them but does not save memory. Plain objects, and instances of
+ * classes without accessors or methods, are copied without a view and do not keep the original referenced.
+ */
+export declare function copyDocument(obj: object, descriptors: PropertyDescriptorMap): any;
+export declare function cloneWithDataProperty(obj: object, key: string, value: unknown): any;
+/**
+ * Reads the property `key` of `obj` as a segment of a document path. `__proto__` is read only when it is an own
+ * property (a document parsed from JSON can have one): otherwise it is the prototype of `obj`, which walking a path
+ * must never reach.
+ */
+export declare function getPathValue(obj: object, key: string): unknown;
+/**
+ * Sets `obj[key]` to `value` as an own data property. Unlike an assignment, a `__proto__` key never sets the
+ * prototype of `obj`.
+ */
+export declare function setOwnValue(obj: object, key: string, value: unknown): void;
+/**
+ * The descriptor of an own property that a copy of a document defines in place of an inherited one, so that reading
+ * it gives `value` (`undefined` hides the inherited value). Like the inherited properties of a class, it is not
+ * enumerable: it stays out of `Object.keys`, JSON and snapshots, and `cloneWithDataProperty` treats it as absent.
+ */
+export declare function placeholderProperty(value: unknown): PropertyDescriptor;
+export declare function cloneWithValueAtPath(obj: object, path: string[], value: unknown): any;
+export declare function isPromise(obj: any): obj is Promise<unknown>;
+/**
+ * Checks if the provided input is an async function or if the input is an array
+ * containing at least one async function.
+ *
+ * @param func - A single function or an array of functions to check.
+ *               Non-function values are ignored.
+ * @returns `true` if the input is an async function or an array containing at least
+ *          one async function, otherwise `false`.
+ */
+export declare function isAsyncFunction(func: any): boolean;
+export declare function setIntersection<V>(...sets: Set<V>[]): Set<V>;
+export declare function setUnion<V>(set1: Set<V> | undefined, set2: Set<V>): Set<V>;
+export declare function setDifference<V>(set1: Set<V>, set2: Set<V>): Set<V>;
+export declare function sleep(ms: number): void;
+export declare function yieldToEventLoop(): Promise<void>;
+export declare function uniqueTokens(tokens: string[]): string[];

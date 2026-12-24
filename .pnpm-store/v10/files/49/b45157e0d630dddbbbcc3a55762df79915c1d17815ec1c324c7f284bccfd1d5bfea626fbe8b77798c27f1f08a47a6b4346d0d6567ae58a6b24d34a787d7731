@@ -1,0 +1,234 @@
+"use client";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import * as React from "react";
+import { LightboxContentCssVars } from "./lightbox-css-vars.js";
+import { LightboxContentDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxContext } from "./lightbox-context.js";
+import { useLightboxPortalContext } from "./lightbox-portal.js";
+import { useLightboxZoomPublish } from "./lightbox-zoom-context.js";
+import { getPullRuntimeSync, loadPullRuntime } from "./lightbox-pull-loader.js";
+import { inertWhen } from "../react-compat.js";
+import { useContentKeyboard } from "./use-content-keyboard.js";
+import { useNativePinchGuard } from "./use-native-pinch-guard.js";
+import { useTouchScrollContainment } from "./use-touch-scroll-containment.js";
+import { mergeProps } from "../render/merge-props.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-content.js
+const CONTENT_CHROME_STYLE_VARS = [
+	LightboxContentCssVars.pullProgress,
+	LightboxContentCssVars.pullSnapDuration,
+	LightboxContentCssVars.pullSnapEasing,
+	LightboxContentCssVars.zoomProgress
+];
+function readPreservedChromeStyle(el) {
+	if (!el) return null;
+	let preserved = null;
+	for (const name of CONTENT_CHROME_STYLE_VARS) {
+		const value = el.style.getPropertyValue(name);
+		if (!value) continue;
+		if (!preserved) preserved = {};
+		preserved[name] = value;
+	}
+	return preserved;
+}
+const useLayoutEffect = typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+const TABBABLE_SELECTOR = [
+	"a[href]",
+	"area[href]",
+	"input:not([disabled]):not([type=\"hidden\"])",
+	"select:not([disabled])",
+	"textarea:not([disabled])",
+	"button:not([disabled])",
+	"[tabindex]:not([tabindex=\"-1\"])"
+].join(",");
+function canTakeFocus(el) {
+	if (el.matches(":disabled") || el.closest("[inert]")) return false;
+	if (typeof el.checkVisibility === "function") return el.checkVisibility({
+		visibilityProperty: true,
+		checkVisibilityCSS: true
+	});
+	const visibility = getComputedStyle(el).visibility;
+	if (visibility === "hidden" || visibility === "collapse") return false;
+	for (let node = el; node; node = node.parentElement) if (getComputedStyle(node).display === "none") return false;
+	return true;
+}
+function getTabbableElements(container) {
+	return Array.from(container.querySelectorAll(TABBABLE_SELECTOR)).filter((el) => !el.hasAttribute("data-focus-guard") && el.tabIndex >= 0 && canTakeFocus(el));
+}
+function isStrandedFocus(node) {
+	return !node || node === document.body || node === document.documentElement;
+}
+const focusGuardStyle = {
+	position: "fixed",
+	overflow: "hidden",
+	width: 1,
+	height: 1,
+	top: 0,
+	insetInlineStart: 0,
+	padding: 0,
+	border: 0,
+	clip: "rect(0, 0, 0, 0)",
+	whiteSpace: "nowrap"
+};
+const LightboxContent = React.forwardRef(function LightboxContent2(props, forwardedRef) {
+	const { className, children, pullToClose = true, style, ...rest } = props;
+	const { open, mounted, preparing, setOpen, activeIndex, navigate, itemCount, loop, dialogElementRef, stageElementRef, backdropElementRef, activeItemElementRef, destinationMorphElementRef, navigationLockedRef, slidesViewportRef, baseId, dir } = useLightboxContext();
+	const { keepMounted } = useLightboxPortalContext();
+	const present = mounted || keepMounted;
+	const parked = keepMounted && !mounted;
+	const { activeZoomRef } = useLightboxZoomPublish();
+	const contentRef = React.useRef(null);
+	const openRef = React.useRef(open);
+	openRef.current = open;
+	const mergedRef = React.useCallback((node) => {
+		contentRef.current = node;
+		dialogElementRef.current = node;
+		if (typeof forwardedRef === "function") forwardedRef(node);
+		else if (forwardedRef) forwardedRef.current = node;
+	}, [forwardedRef, dialogElementRef]);
+	useLayoutEffect(() => {
+		if (mounted && !preparing) contentRef.current?.focus({ preventScroll: true });
+	}, [mounted, preparing]);
+	React.useEffect(() => {
+		if (process.env.NODE_ENV === "production") return;
+		if (!mounted || parked) return;
+		const el = contentRef.current;
+		if (!el) return;
+		if (!(!!el.getAttribute("aria-label")?.trim() || !!el.getAttribute("aria-labelledby")?.trim())) console.warn("[ramka] Lightbox.Content (role=\"dialog\") has no accessible name. Pass `aria-label` (e.g. aria-label=\"Image viewer\") or `aria-labelledby` so screen readers announce the dialog. See the WAI-ARIA APG dialog pattern.");
+	}, [mounted, parked]);
+	React.useEffect(() => {
+		if (!mounted) return;
+		const el = contentRef.current;
+		if (!el) return;
+		const handleFocusOut = (event) => {
+			if (!openRef.current) return;
+			const next = event.relatedTarget;
+			if (next && el.contains(next)) return;
+			if (next && !isStrandedFocus(next)) return;
+			queueMicrotask(() => {
+				if (!openRef.current) return;
+				const active = document.activeElement;
+				if (active && el.contains(active)) return;
+				if (active && !isStrandedFocus(active)) return;
+				el.focus({ preventScroll: true });
+			});
+		};
+		el.addEventListener("focusout", handleFocusOut);
+		return () => el.removeEventListener("focusout", handleFocusOut);
+	}, [mounted]);
+	useNativePinchGuard(mounted);
+	const getZoom = React.useCallback(() => activeZoomRef.current?.getZoom() ?? 1, [activeZoomRef]);
+	const stableSetOpen = React.useCallback(() => setOpen(false, { focusVisible: false }), [setOpen]);
+	const cachedPull = getPullRuntimeSync();
+	const [PullRuntime, setPullRuntime] = React.useState(() => cachedPull?.PullToDismiss ?? null);
+	React.useEffect(() => {
+		if (!pullToClose || PullRuntime) return;
+		let cancelled = false;
+		loadPullRuntime().then((runtime) => {
+			if (!cancelled) setPullRuntime(() => runtime.PullToDismiss);
+		}, (error) => {
+			if (process.env.NODE_ENV !== "production") console.warn("Lightbox: the pull-to-dismiss runtime failed to load.", error);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [pullToClose, PullRuntime]);
+	useTouchScrollContainment({
+		hostRef: contentRef,
+		disabled: !mounted
+	});
+	useTouchScrollContainment({
+		hostRef: backdropElementRef,
+		disabled: !mounted
+	});
+	const handleKeyDown = useContentKeyboard({
+		mounted,
+		contentRef,
+		setOpen,
+		activeZoomRef,
+		stageElementRef,
+		itemCount,
+		loop,
+		activeIndex,
+		navigate,
+		dir,
+		isScrollingRef: navigationLockedRef
+	});
+	const dismissPressOnScrimRef = React.useRef(false);
+	const handlePointerDown = React.useCallback((event) => {
+		dismissPressOnScrimRef.current = event.target === event.currentTarget;
+	}, []);
+	const handleClick = React.useCallback((event) => {
+		if (!mounted) return;
+		const startedOnScrim = dismissPressOnScrimRef.current;
+		dismissPressOnScrimRef.current = false;
+		if (startedOnScrim && event.target === event.currentTarget) setOpen(false, { focusVisible: false });
+	}, [mounted, setOpen]);
+	const handleBeforeGuardFocus = React.useCallback(() => {
+		const el = contentRef.current;
+		if (!el) return;
+		const tabbables = getTabbableElements(el);
+		(tabbables[tabbables.length - 1] ?? el).focus();
+	}, []);
+	const handleAfterGuardFocus = React.useCallback(() => {
+		const el = contentRef.current;
+		if (!el) return;
+		(getTabbableElements(el)[0] ?? el).focus();
+	}, []);
+	if (!present) return null;
+	const dialogProps = mergeProps({
+		role: "dialog",
+		id: `${baseId}-content`,
+		"aria-modal": parked ? void 0 : "true",
+		"aria-hidden": parked ? true : void 0,
+		...inertWhen(parked),
+		className,
+		style: {
+			overflow: "hidden",
+			overscrollBehavior: "contain",
+			userSelect: "none",
+			WebkitUserSelect: "none",
+			...readPreservedChromeStyle(contentRef.current),
+			...style,
+			...preparing || parked ? { visibility: "hidden" } : null,
+			...parked ? { pointerEvents: "none" } : null
+		},
+		...open ? { [LightboxContentDataAttributes.open]: "" } : { [LightboxContentDataAttributes.closed]: "" },
+		onKeyDown: handleKeyDown,
+		onPointerDown: handlePointerDown,
+		onClick: handleClick,
+		tabIndex: parked ? void 0 : -1
+	}, { [LightboxContentDataAttributes.content]: "" }, rest);
+	return /* @__PURE__ */ jsxs(Fragment, { children: [
+		!parked ? /* @__PURE__ */ jsx("span", {
+			tabIndex: 0,
+			"data-focus-guard": "",
+			style: focusGuardStyle,
+			onFocus: handleBeforeGuardFocus
+		}) : null,
+		/* @__PURE__ */ jsx("div", {
+			ref: mergedRef,
+			...dialogProps,
+			children
+		}),
+		pullToClose && mounted && PullRuntime ? /* @__PURE__ */ jsx(PullRuntime, {
+			open,
+			contentRef,
+			backdropRef: backdropElementRef,
+			activeItemRef: activeItemElementRef,
+			destinationMorphElementRef,
+			stageRef: stageElementRef,
+			getZoom,
+			onClose: stableSetOpen,
+			isScrollingRef: navigationLockedRef,
+			slidesViewportRef
+		}) : null,
+		!parked ? /* @__PURE__ */ jsx("span", {
+			tabIndex: 0,
+			"data-focus-guard": "",
+			style: focusGuardStyle,
+			onFocus: handleAfterGuardFocus
+		}) : null
+	] });
+});
+LightboxContent.displayName = "LightboxContent";
+export { LightboxContent };

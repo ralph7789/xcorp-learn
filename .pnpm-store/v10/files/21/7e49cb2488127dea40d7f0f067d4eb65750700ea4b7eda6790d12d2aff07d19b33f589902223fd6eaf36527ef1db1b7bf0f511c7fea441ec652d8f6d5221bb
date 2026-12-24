@@ -1,0 +1,221 @@
+"use client";
+import { jsx, jsxs } from "react/jsx-runtime";
+import * as React from "react";
+import { useLightboxStableContextOptional } from "./lightbox-context.js";
+import { LightboxTriggerDataAttributes } from "./lightbox-data-attributes.js";
+import { getLightboxHandleHost, registerHandleTrigger, subscribeLightboxHandle, touchHandleTrigger } from "./lightbox-handle.js";
+import { prefetchMorphRuntime } from "./lightbox-morph-loader.js";
+import { prefetchPullRuntime } from "./lightbox-pull-loader.js";
+import { prefetchZoomRuntime } from "./lightbox-zoom-loader.js";
+import { MORPH_TARGET_HIDE_CSS, MORPH_TARGET_HIDE_HREF, MORPH_TARGET_HIDE_MARKER } from "./morph-target-hide.js";
+import { useLightboxStyleNonce } from "./lightbox-csp.js";
+import { HoistableStyle, REACT_SUPPORTS_STYLE_HOISTING } from "./react-style-hoisting.js";
+import { ensureLibrarySheet } from "./vt-style-sheets.js";
+import { ignoreStateAttribute } from "./lightbox-state-attributes.js";
+import { useIsServerPaint } from "./use-server-paint.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-trigger.js
+const LightboxTriggerContext = React.createContext(null);
+const OPEN_BIT = 1;
+const ACTIVE_BIT = 2;
+const MORPH_TARGET_BIT = 4;
+const triggerStateAttributesMapping = {
+	open: (value) => value ? { [LightboxTriggerDataAttributes.open]: "" } : null,
+	active: (value) => value ? { [LightboxTriggerDataAttributes.active]: "" } : null,
+	morphTarget: ignoreStateAttribute
+};
+const LightboxTriggerImpl = React.forwardRef(function LightboxTrigger(props, forwardedRef) {
+	const { render, itemId, overflowItemIds, payload, handle: handleProp, crossfade, children, ...elementProps } = props;
+	const enclosingRootContext = useLightboxStableContextOptional();
+	const rootContext = handleProp ? void 0 : enclosingRootContext;
+	const styleNonce = useLightboxStyleNonce();
+	if (!enclosingRootContext && !handleProp) throw new Error("Lightbox.Trigger must be used within a Lightbox.Root, or passed a handle from Lightbox.createHandle()");
+	if (process.env.NODE_ENV !== "production" && typeof itemId !== "string") console.error("[ramka] Lightbox.Trigger needs an `itemId`: the `itemId` of the Lightbox.Item it opens.");
+	const handleTriggerId = React.useId();
+	const internalRef = React.useRef(null);
+	const subscribeRoot = rootContext?.store.subscribe;
+	const subscribe = React.useCallback((onStoreChange) => {
+		if (handleProp) return subscribeLightboxHandle(handleProp, onStoreChange);
+		return subscribeRoot ? subscribeRoot(onStoreChange) : () => {};
+	}, [handleProp, subscribeRoot]);
+	const readHost = () => handleProp ? getLightboxHandleHost(handleProp) : rootContext?.keyedHost ?? null;
+	const readBits = () => {
+		const host = readHost();
+		if (!host?.getOpen()) return 0;
+		const resolved = host.getItemIndex(itemId);
+		if (resolved < 0) return 0;
+		const el = internalRef.current;
+		return (host.getActiveIndex() === resolved ? ACTIVE_BIT : 0) | (el && host.getMorphTargetElement() === el ? MORPH_TARGET_BIT : 0) | (el && host.getOpeningElement() === el ? OPEN_BIT : 0);
+	};
+	const store = enclosingRootContext?.store ?? null;
+	const readServerBits = () => {
+		const state2 = store?.getState();
+		if (!rootContext || !state2?.open || state2.activeItemId !== itemId) return 0;
+		return ACTIVE_BIT | (state2.morphTo === "origin" ? 0 : MORPH_TARGET_BIT);
+	};
+	const bits = React.useSyncExternalStore(subscribe, readBits, readServerBits);
+	const open = (bits & OPEN_BIT) !== 0;
+	const active = (bits & ACTIVE_BIT) !== 0;
+	const morphTarget = (bits & MORPH_TARGET_BIT) !== 0;
+	const imageNodeRef = React.useRef(null);
+	const morphNodeRef = React.useRef(null);
+	const registrationRef = React.useRef(null);
+	const registerInRoot = rootContext?.registerKeyedTrigger;
+	const touchInRoot = rootContext?.touchKeyedTrigger;
+	const syncRegistration = React.useCallback(() => {
+		const reg = registrationRef.current;
+		if (!reg) return;
+		reg.element = internalRef.current;
+		reg.image = imageNodeRef.current;
+		reg.morphElement = morphNodeRef.current;
+		if (handleProp) touchHandleTrigger(handleProp, reg);
+		else touchInRoot?.(reg);
+	}, [handleProp, touchInRoot]);
+	const overflowKey = overflowItemIds?.join("\0") ?? "";
+	React.useLayoutEffect(() => {
+		if (!handleProp && !registerInRoot) {
+			registrationRef.current = null;
+			return;
+		}
+		const reg = {
+			id: handleTriggerId,
+			itemId,
+			overflowItemIds: overflowKey ? overflowKey.split("\0") : void 0,
+			element: internalRef.current,
+			image: imageNodeRef.current,
+			morphElement: morphNodeRef.current
+		};
+		registrationRef.current = reg;
+		return handleProp ? registerHandleTrigger(handleProp, reg) : registerInRoot(reg);
+	}, [
+		handleProp,
+		registerInRoot,
+		handleTriggerId,
+		itemId,
+		overflowKey
+	]);
+	const mergedRefCallback = React.useCallback((node) => {
+		internalRef.current = node;
+		syncRegistration();
+		if (typeof forwardedRef === "function") forwardedRef(node);
+		else if (forwardedRef) forwardedRef.current = node;
+	}, [forwardedRef, syncRegistration]);
+	const imageRef = React.useCallback((node) => {
+		imageNodeRef.current = node;
+		syncRegistration();
+	}, [syncRegistration]);
+	const isMorphTargetRef = React.useRef(false);
+	const morphTargetAttrElRef = React.useRef(null);
+	const syncMorphTargetAttribute = React.useCallback((active2) => {
+		const triggerEl = internalRef.current;
+		const morphEl = morphNodeRef.current ?? triggerEl;
+		const prev = morphTargetAttrElRef.current;
+		const attr = LightboxTriggerDataAttributes.morphTarget;
+		if (prev && prev !== morphEl) prev.removeAttribute(attr);
+		if (triggerEl && triggerEl !== morphEl) triggerEl.removeAttribute(attr);
+		if (active2 && morphEl) {
+			morphEl.setAttribute(attr, "");
+			morphTargetAttrElRef.current = morphEl;
+		} else {
+			morphEl?.removeAttribute(attr);
+			if (prev && prev !== morphEl) prev.removeAttribute(attr);
+			morphTargetAttrElRef.current = null;
+		}
+	}, []);
+	const morphRef = React.useCallback((node) => {
+		morphNodeRef.current = node;
+		syncRegistration();
+		if (isMorphTargetRef.current) syncMorphTargetAttribute(true);
+	}, [syncRegistration, syncMorphTargetAttribute]);
+	const handleClick = React.useCallback(() => {
+		const host = handleProp ? getLightboxHandleHost(handleProp) : rootContext?.keyedHost;
+		const reg = registrationRef.current;
+		if (host && reg) host.openFromTrigger(reg, payload);
+		else handleProp?.open(itemId, { payload });
+	}, [
+		handleProp,
+		rootContext,
+		itemId,
+		payload
+	]);
+	const warmEngines = React.useCallback(() => {
+		if ((handleProp ? getLightboxHandleHost(handleProp) : rootContext?.keyedHost)?.getViewTransition()) prefetchMorphRuntime();
+		prefetchZoomRuntime();
+		prefetchPullRuntime();
+	}, [handleProp, rootContext]);
+	const isServerPaint = useIsServerPaint();
+	const contentId = open ? readHost()?.getContentId() : void 0;
+	React.useInsertionEffect(() => {
+		ensureLibrarySheet(MORPH_TARGET_HIDE_MARKER, () => MORPH_TARGET_HIDE_CSS);
+	}, []);
+	React.useLayoutEffect(() => {
+		isMorphTargetRef.current = morphTarget;
+		syncMorphTargetAttribute(morphTarget);
+		return () => {
+			isMorphTargetRef.current = false;
+			const el = morphTargetAttrElRef.current;
+			if (el) {
+				el.removeAttribute(LightboxTriggerDataAttributes.morphTarget);
+				morphTargetAttrElRef.current = null;
+			}
+		};
+	}, [
+		morphTarget,
+		syncMorphTargetAttribute,
+		isServerPaint
+	]);
+	const state = React.useMemo(() => ({
+		open,
+		active,
+		morphTarget
+	}), [
+		open,
+		active,
+		morphTarget
+	]);
+	const renderState = React.useMemo(() => ({
+		imageRef,
+		morphRef,
+		open,
+		active
+	}), [
+		imageRef,
+		morphRef,
+		open,
+		active
+	]);
+	const resolvedChildren = typeof children === "function" ? children(renderState) : children;
+	const rendered = useRender({
+		render,
+		ref: mergedRefCallback,
+		state,
+		stateAttributesMapping: triggerStateAttributesMapping,
+		props: mergeProps({
+			type: "button",
+			"aria-haspopup": "dialog",
+			"aria-expanded": open,
+			...contentId ? { "aria-controls": contentId } : null,
+			onClick: handleClick,
+			onPointerEnter: warmEngines,
+			onFocus: warmEngines,
+			onPointerDown: warmEngines,
+			[LightboxTriggerDataAttributes.trigger]: "",
+			...crossfade ? { [LightboxTriggerDataAttributes.crossfade]: crossfade } : void 0,
+			...morphTarget && isServerPaint ? { [LightboxTriggerDataAttributes.morphTarget]: "" } : null
+		}, elementProps, { children: resolvedChildren }),
+		defaultTagName: "button"
+	});
+	return /* @__PURE__ */ jsxs(LightboxTriggerContext.Provider, {
+		value: renderState,
+		children: [REACT_SUPPORTS_STYLE_HOISTING ? /* @__PURE__ */ jsx(HoistableStyle, {
+			href: MORPH_TARGET_HIDE_HREF,
+			precedence: "ramka",
+			nonce: styleNonce,
+			children: MORPH_TARGET_HIDE_CSS
+		}) : null, rendered]
+	});
+});
+LightboxTriggerImpl.displayName = "LightboxTrigger";
+const LightboxTrigger2 = LightboxTriggerImpl;
+export { LightboxTrigger2 as LightboxTrigger, LightboxTriggerContext };

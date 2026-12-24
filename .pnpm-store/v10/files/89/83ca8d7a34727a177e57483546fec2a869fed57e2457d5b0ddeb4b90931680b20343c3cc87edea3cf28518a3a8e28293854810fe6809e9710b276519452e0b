@@ -1,0 +1,91 @@
+import { t as __exportAll } from "./rolldown-runtime-D3KUYPsf.js";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { n as transformMacroConfigModule, t as parseMacroId } from "./transform-DHQ1XNX7.js";
+import { o as slash } from "./options-DrblnqVF.js";
+import { r as cached } from "./env-BGJ8IGDD.js";
+// src/macro/eval.ts
+var eval_exports = /* @__PURE__ */ __exportAll({ MacroCollector: () => MacroCollector });
+/**
+* Collects macro collections declared across the app, keyed by macro id
+* (`<module path relative to root>#<variable name>`).
+*
+* Content files reference their collection by macro id alone: resolving an unknown id evaluates
+* the module it points at — like `source.config.ts`, but discovered from macro call sites — and
+* registers every collection the module declares.
+*/
+var MacroCollector = class {
+	constructor({ root, isDev, evaluate }) {
+		this.modules = /* @__PURE__ */ new Map();
+		this.root = root;
+		this.isDev = isDev;
+		this.evaluate = evaluate;
+	}
+	/**
+	* Resolve a macro collection from the `macro_id` query of a content file, `compiler` depends on the modules that
+	* declare it.
+	*/
+	async resolve(id, compiler) {
+		const parsed = parseMacroId(id);
+		if (!parsed) throw new Error(`[MDX] invalid macro id "${id}".`);
+		const { cfg, name } = parsed;
+		const abs = path.resolve(this.root, cfg);
+		let load = this.modules.get(abs);
+		if (!load) {
+			load = cached(this.isDev, (deps) => this.collect(abs, deps));
+			this.modules.set(abs, load);
+		}
+		const collection = (await load(compiler)).get(id);
+		if (!collection) throw new Error(`[MDX] cannot find macro collection \`${name}\` in "${cfg}", make sure it is declared as a top-level \`const\`.`);
+		return collection;
+	}
+	async collect(abs, compiler) {
+		const registerKey = `fumadocs-mdx:macro:${randomUUID()}`;
+		const key = Symbol.for(registerKey);
+		const registrations = /* @__PURE__ */ new Map();
+		globalThis[key] = (id, fn, options) => {
+			registrations.set(id, {
+				fn,
+				options
+			});
+			return {};
+		};
+		try {
+			await this.evaluate(abs, {
+				compiler,
+				transform: (code, file) => transformMacroConfigModule({
+					code,
+					file,
+					cfg: slash(path.relative(this.root, file)),
+					registerKey
+				})
+			});
+		} finally {
+			delete globalThis[key];
+		}
+		const collections = /* @__PURE__ */ new Map();
+		for (const [id, { fn, options }] of registrations) {
+			let dir;
+			let docs;
+			if (fn === "defineDocs") {
+				dir = options?.dir ?? "content/docs";
+				docs = options?.docs ?? {};
+			} else if (options.type === "doc") {
+				dir = options.dir;
+				docs = options;
+			} else continue;
+			collections.set(id, {
+				...docs,
+				name: id,
+				cwd: this.root,
+				dir: path.resolve(this.root, dir),
+				postprocess: {
+					includeProcessedMarkdown: true,
+					...docs.postprocess
+				}
+			});
+		}
+		return collections;
+	}
+};
+export { eval_exports as n, MacroCollector as t };

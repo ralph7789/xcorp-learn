@@ -1,0 +1,28 @@
+import { Params, StaticSource } from "fumadocs-core/source";
+import { A as MacroClientDocsCollection, O as MacroClientDoc, k as MacroClientDocCollection } from "../core-Cm36WOux.js";
+interface DocArgs {
+  /** the files of the collection by path: their compiled exports, or the import of them */
+  entries: Record<string, unknown>;
+}
+/** a module that passes its collection to `loader()` runs in the browser too, without files */
+declare const toFumadocsSource: () => StaticSource;
+declare function getMeta(): never;
+export declare function doc(args: DocArgs): {
+  get: (path: string, params?: Params) => MacroClientDoc | undefined;
+  client: () => MacroClientDocCollection<unknown>;
+  entries: never[];
+  toFumadocsSource: typeof toFumadocsSource;
+};
+export declare function docs(args: DocArgs): {
+  getPage: (path: string, params?: Params) => MacroClientDoc | undefined;
+  client: () => MacroClientDocsCollection<unknown>;
+  docs: never[];
+  meta: never[];
+  getMeta: typeof getMeta;
+  toFumadocsSource: typeof toFumadocsSource;
+};
+export declare function meta(): {
+  entries: never[];
+  get: typeof getMeta;
+};
+export {};

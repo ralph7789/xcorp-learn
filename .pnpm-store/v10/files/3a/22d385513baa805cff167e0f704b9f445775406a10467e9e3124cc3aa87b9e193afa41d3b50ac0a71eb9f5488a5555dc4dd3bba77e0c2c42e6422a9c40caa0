@@ -1,0 +1,78 @@
+"use client";
+import Check from "../vendor/lucide-react/dist/esm/icons/check.js";
+import Link from "../vendor/lucide-react/dist/esm/icons/link.js";
+import { useEffect, useRef, useState } from "react";
+import { cn } from "../utils/cn.js";
+import { useCopyButton } from "../utils/use-copy-button.js";
+import { buttonVariants } from "./ui/button.js";
+import { mergeRefs } from "../utils/merge-refs.js";
+import { getHash } from "../utils/urls.js";
+import { useTranslations } from "@fuma-translate/react";
+import { Accordion as Accordion$1, AccordionContent, AccordionHeader, AccordionItem, AccordionTrigger } from "./ui/accordion.js";
+import { jsx, jsxs } from "react/jsx-runtime";
+// src/components/accordion.tsx
+function Accordions({ ref, className, defaultValue, ...props }) {
+	const rootRef = useRef(null);
+	const composedRef = mergeRefs(ref, rootRef);
+	const [value, setValue] = useState(defaultValue ?? []);
+	useEffect(() => {
+		const openFromHash = () => {
+			const id = getHash();
+			const element = rootRef.current;
+			if (!element || id.length === 0) return;
+			const selected = document.getElementById(id);
+			if (!selected || !element.contains(selected)) return;
+			const value = selected.getAttribute("data-accordion-value");
+			if (value) setValue([value]);
+		};
+		openFromHash();
+		window.addEventListener("hashchange", openFromHash);
+		return () => window.removeEventListener("hashchange", openFromHash);
+	}, []);
+	return /* @__PURE__ */ jsx(Accordion$1, {
+		ref: composedRef,
+		value,
+		onValueChange: setValue,
+		className: (s) => cn("divide-y divide-fd-border overflow-hidden rounded-lg border bg-fd-card", typeof className === "function" ? className(s) : className),
+		...props
+	});
+}
+function Accordion({ title, id, value = String(title), children, ...props }) {
+	return /* @__PURE__ */ jsxs(AccordionItem, {
+		value,
+		...props,
+		children: [/* @__PURE__ */ jsxs(AccordionHeader, {
+			id,
+			"data-accordion-value": value,
+			children: [/* @__PURE__ */ jsx(AccordionTrigger, { children: title }), id ? /* @__PURE__ */ jsx(CopyButton, { id }) : null]
+		}), /* @__PURE__ */ jsx(AccordionContent, {
+			hiddenUntilFound: true,
+			children: /* @__PURE__ */ jsx("div", {
+				className: "px-4 pb-2 text-[0.9375rem] prose-no-margin [&[hidden]:not([hidden='until-found'])]:hidden",
+				children
+			})
+		})]
+	});
+}
+function CopyButton({ id }) {
+	const t = useTranslations({ note: "accordion" });
+	const [checked, onClick] = useCopyButton(() => {
+		const url = new URL(window.location.href);
+		url.hash = id;
+		return navigator.clipboard.writeText(url.toString());
+	});
+	return /* @__PURE__ */ jsxs("button", {
+		type: "button",
+		"aria-live": "polite",
+		className: cn(buttonVariants({
+			variant: "ghost",
+			className: "text-fd-muted-foreground me-2"
+		})),
+		onClick,
+		children: [checked ? /* @__PURE__ */ jsx(Check, { className: "size-3.5" }) : /* @__PURE__ */ jsx(Link, { className: "size-3.5" }), /* @__PURE__ */ jsx("span", {
+			className: "sr-only",
+			children: checked ? t("Copied Link", { note: "aria-label" }) : t("Copy Link", { note: "aria-label" })
+		})]
+	});
+}
+export { Accordion, Accordions };

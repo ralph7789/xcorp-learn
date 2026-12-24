@@ -1,0 +1,60 @@
+import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { n as NodeModulesRegex } from "./options-DrblnqVF.js";
+// src/rolldown/evaluate.ts
+/**
+* Bundle the module with Rolldown into `outDir`, then import it on Node.js. Packages in `node_modules` are imported by
+* their paths: a workspace package can't resolve its own dependencies from `outDir`.
+*/
+function createRolldownEvaluator(outDir) {
+	const tsconfig = existsSync("tsconfig.json") ? path.resolve("tsconfig.json") : true;
+	return async (entry, { transform, compiler } = {}) => {
+		const { build } = await import("rolldown");
+		const file = path.join(outDir, `evaluate-${randomUUID()}.mjs`);
+		await build({
+			input: entry,
+			platform: "node",
+			tsconfig,
+			resolve: {
+				conditionNames: ["node", "import"],
+				mainFields: ["main"]
+			},
+			transform: { jsx: "react-jsx" },
+			logLevel: "silent",
+			output: {
+				file,
+				format: "esm",
+				codeSplitting: false
+			},
+			plugins: [{
+				name: "fumadocs-mdx:evaluate",
+				async resolveId(source, importer, options) {
+					if (source.startsWith(".") || path.isAbsolute(source)) return;
+					const resolved = await this.resolve(source, importer, options);
+					if (resolved && NodeModulesRegex.test(resolved.id)) return {
+						id: pathToFileURL(resolved.id).href,
+						external: true
+					};
+					return resolved;
+				},
+				transform(code, id) {
+					const [file] = id.split("?", 2);
+					if (path.isAbsolute(file)) compiler?.addDependency(file);
+					return transform?.(code, file) ?? void 0;
+				}
+			}]
+		});
+		try {
+			return await import(
+				/* turbopackIgnore: true */
+				pathToFileURL(file).href
+);
+		} finally {
+			await fs.rm(file, { force: true });
+		}
+	};
+}
+export { createRolldownEvaluator as t };

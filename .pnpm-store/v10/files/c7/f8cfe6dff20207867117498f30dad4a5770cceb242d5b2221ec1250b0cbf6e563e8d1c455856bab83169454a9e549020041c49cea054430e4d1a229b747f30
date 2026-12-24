@@ -1,0 +1,10 @@
+import { a as UseSearchOptions, o as UseSearchReturn } from "../../use-search-CToetKWo.js";
+export interface FlexsearchStaticOptions {
+  /**
+   * @defaultValue `/api/search`
+   */
+  from?: string;
+  locale?: string;
+  tag?: string | string[];
+}
+export declare function useFlexsearchStatic({ from, locale, tag, ...rest }?: FlexsearchStaticOptions & UseSearchOptions): UseSearchReturn;

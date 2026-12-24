@@ -1,0 +1,13 @@
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/react-compat.js
+const REACT_MAJOR = parseInt(React.version, 10);
+const INERT_PROP = { inert: "inert" };
+function inertWhen(condition) {
+	return condition ? INERT_PROP : {};
+}
+function getElementRef(element) {
+	if (!React.isValidElement(element)) return null;
+	const withRef = element;
+	return (REACT_MAJOR >= 19 ? withRef.props?.ref : withRef.ref) ?? null;
+}
+export { getElementRef, inertWhen };

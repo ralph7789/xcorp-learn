@@ -1,0 +1,7 @@
+import { toCamelCase } from "./toCamelCase.js";
+// ../../node_modules/.pnpm/lucide-react@1.87.0_@types+react@19.3.3_react@19.3.1/node_modules/lucide-react/dist/esm/shared/src/utils/toPascalCase.mjs
+const toPascalCase = (string) => {
+	const camelCase = toCamelCase(string);
+	return camelCase.charAt(0).toUpperCase() + camelCase.slice(1);
+};
+export { toPascalCase };

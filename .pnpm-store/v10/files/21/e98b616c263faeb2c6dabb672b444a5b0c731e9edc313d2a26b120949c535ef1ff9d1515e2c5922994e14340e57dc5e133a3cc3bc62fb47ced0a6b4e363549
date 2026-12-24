@@ -1,0 +1,123 @@
+"use client";
+import { usePathname } from "fumadocs-core/framework";
+import Link from "fumadocs-core/link";
+import { useI18n } from "../../contexts/i18n.js";
+import { cn } from "../../utils/cn.js";
+import { useTranslations } from "@fuma-translate/react";
+import { useState } from "react";
+import MessageCircle from "../../vendor/lucide-react/dist/esm/icons/message-circle.js";
+import { buttonVariants } from "../../components/ui/button.js";
+import { isLinkItemActive } from "./index.js";
+import { LanguageSelect, LanguageSelectText } from "./slots/language-select.js";
+import { FullSearchTrigger, SearchTrigger } from "./slots/search-trigger.js";
+import { ThemeSwitch } from "./slots/theme-switch.js";
+import { jsx, jsxs } from "react/jsx-runtime";
+// src/layouts/shared/client.tsx
+function LinkItem({ ref, item, ...props }) {
+	const pathname = usePathname();
+	const active = isLinkItemActive(item, pathname);
+	return /* @__PURE__ */ jsx(Link, {
+		ref,
+		href: item.url,
+		external: item.external,
+		...props,
+		"data-active": active,
+		children: props.children
+	});
+}
+/**
+* The place of AI chat, docked by the layout on wide viewports, and floating on smaller ones.
+*/
+function AIChatPanel({ open, className, children }) {
+	const [mounted, setMounted] = useState(open);
+	if (open && !mounted) setMounted(true);
+	return /* @__PURE__ */ jsx("aside", {
+		className: cn("z-40 overflow-clip bg-fd-card text-fd-card-foreground layout:[--fd-ai-chat-width:min(--spacing(100),100vw---spacing(4))] transition-[width,margin,translate] duration-300 ease-in-out motion-reduce:transition-none max-xl:fixed max-xl:inset-y-2 max-xl:end-2 max-xl:w-(--fd-ai-chat-width) max-xl:rounded-2xl max-xl:border max-xl:shadow-xl", open ? "w-(--fd-ai-chat-width)" : "invisible w-0 transition-[width,margin,translate,visibility] max-xl:translate-x-[calc(100%+--spacing(2))] rtl:max-xl:-translate-x-[calc(100%+--spacing(2))]", className),
+		children: /* @__PURE__ */ jsx("div", {
+			className: "flex flex-col size-full xl:w-(--fd-ai-chat-width)",
+			children: mounted && children
+		})
+	});
+}
+/** a floating button toggling the chat, for layouts without one of their own */
+function AIChatTrigger({ open, onOpenChange }) {
+	const t = useTranslations({ note: "AI chat button" });
+	return /* @__PURE__ */ jsxs("button", {
+		type: "button",
+		"aria-expanded": open,
+		className: cn(buttonVariants({ variant: "secondary" }), "fixed inset-e-[calc(--spacing(4)+var(--removed-body-scroll-bar-size,0px))] bottom-4 z-20 gap-2 rounded-2xl text-fd-muted-foreground shadow-lg transition-[translate,opacity] motion-reduce:transition-none", open && "translate-y-10 opacity-0"),
+		inert: open,
+		onClick: () => onOpenChange(!open),
+		children: [/* @__PURE__ */ jsx(MessageCircle, {
+			"aria-hidden": true,
+			className: "size-4.5"
+		}), t("Ask AI")]
+	});
+}
+function baseSlots({ useProps }) {
+	function InlineThemeSwitch(props) {
+		const { themeSwitch } = useProps();
+		return /* @__PURE__ */ jsx(ThemeSwitch, {
+			...props,
+			...themeSwitch
+		});
+	}
+	function InlineSearchTrigger(props) {
+		const { searchToggle } = useProps();
+		return /* @__PURE__ */ jsx(SearchTrigger, {
+			...props,
+			...searchToggle.sm
+		});
+	}
+	function InlineSearchTriggerFull(props) {
+		const { searchToggle } = useProps();
+		return /* @__PURE__ */ jsx(FullSearchTrigger, {
+			...props,
+			...searchToggle.full
+		});
+	}
+	function InlineNavTitle({ href: defaultUrl = "/", ...props }) {
+		const { url = defaultUrl, title } = useProps().nav ?? {};
+		if (typeof title === "function") return title({
+			href: url,
+			...props
+		});
+		return /* @__PURE__ */ jsx(Link, {
+			href: url,
+			...props,
+			children: title
+		});
+	}
+	return { useBaseSlots(options) {
+		const { locales = [] } = useI18n();
+		const { nav, slots = {}, searchToggle: { enabled: searchToggleEnabled = true, ...searchToggle } = {}, themeSwitch: { enabled: themeSwitchEnabled = true, ...themeSwitch } = {} } = options;
+		return {
+			baseSlots: {
+				navTitle: slots.navTitle ?? InlineNavTitle,
+				themeSwitch: themeSwitchEnabled && (slots.themeSwitch ?? InlineThemeSwitch),
+				languageSelect: slots.languageSelect ?? (locales.length > 1 && {
+					root: LanguageSelect,
+					text: LanguageSelectText
+				}),
+				searchTrigger: searchToggleEnabled && (slots.searchTrigger ?? {
+					sm: InlineSearchTrigger,
+					full: InlineSearchTriggerFull
+				})
+			},
+			baseProps: {
+				nav,
+				searchToggle,
+				themeSwitch
+			}
+		};
+	} };
+}
+function SkipToContent() {
+	const t = useTranslations({ note: "skip link" });
+	return /* @__PURE__ */ jsx("a", {
+		href: "#nd-page",
+		className: cn(buttonVariants({ variant: "secondary" }), "fixed top-2 start-2 z-50 rounded-lg px-3 shadow-lg not-focus-visible:sr-only"),
+		children: t("Skip to Content")
+	});
+}
+export { AIChatPanel, AIChatTrigger, LinkItem, SkipToContent, baseSlots };

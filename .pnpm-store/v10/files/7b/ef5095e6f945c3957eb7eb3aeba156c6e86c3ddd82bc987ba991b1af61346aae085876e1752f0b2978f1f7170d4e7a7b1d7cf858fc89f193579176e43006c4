@@ -1,0 +1,10 @@
+// ../../node_modules/.pnpm/lucide-react@1.87.0_@types+react@19.3.3_react@19.3.1/node_modules/lucide-react/dist/esm/shared/src/utils/mergeClasses.mjs
+const mergeClasses = (...classes) => {
+	const tokens = /* @__PURE__ */ new Set();
+	for (const cls of classes) {
+		if (typeof cls !== "string") continue;
+		for (const token of cls.split(/\s+/)) if (token) tokens.add(token);
+	}
+	return [...tokens].join(" ");
+};
+export { mergeClasses };

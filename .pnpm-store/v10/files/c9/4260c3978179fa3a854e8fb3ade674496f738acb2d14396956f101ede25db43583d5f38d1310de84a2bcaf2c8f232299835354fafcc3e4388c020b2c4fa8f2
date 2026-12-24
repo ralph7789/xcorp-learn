@@ -1,0 +1,9 @@
+import { ComponentProps } from "react";
+import { buttonVariants } from "../../../components/ui/button.js";
+import { VariantProps } from "class-variance-authority";
+export interface LanguageSelectProps extends ComponentProps<'button'> {
+  variant?: VariantProps<typeof buttonVariants>['variant'];
+}
+export declare function LanguageSelect({ className, variant, children, ...rest }: LanguageSelectProps): React.ReactElement;
+export type LanguageSelectTextProps = ComponentProps<'span'>;
+export declare function LanguageSelectText(props: LanguageSelectTextProps): import("react").JSX.Element;

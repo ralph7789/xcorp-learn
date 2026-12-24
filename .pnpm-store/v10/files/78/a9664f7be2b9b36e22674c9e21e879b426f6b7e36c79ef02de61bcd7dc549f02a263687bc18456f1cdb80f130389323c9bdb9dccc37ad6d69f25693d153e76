@@ -1,0 +1,121 @@
+import path from "node:path";
+import picomatch from "picomatch";
+import { glob } from "tinyglobby";
+// src/utils/codegen.ts
+/**
+* Generate the glob imports of a module (one instance per module), as `import.meta.glob()` on Vite, or as imports of the
+* matched files for other bundlers
+*
+* @param dir - the directory of the module
+*/
+function createCodegen({ target, dir }) {
+	const globCache = /* @__PURE__ */ new Map();
+	return {
+		/** eager imports of each glob, in call order */
+		imports: [],
+		async generateGlobImport(patterns, options) {
+			if (target === "vite") return this.generateViteGlobImport(patterns, options);
+			return this.generateNodeGlobImport(patterns, options);
+		},
+		generateViteGlobImport(patterns, { base, query, ...rest }) {
+			patterns = (typeof patterns === "string" ? [patterns] : patterns).map(normalizeViteGlobPath);
+			return `import.meta.glob(${JSON.stringify(patterns)}, ${JSON.stringify({
+				base: normalizeViteGlobPath(path.relative(dir, base)),
+				query: query ? stringifyQuery(query) || void 0 : void 0,
+				...rest
+			}, null, 2)})`;
+		},
+		async generateNodeGlobImport(patterns, { base, eager = false, query = {} }) {
+			const cacheKey = JSON.stringify({
+				patterns,
+				base
+			});
+			let files = globCache.get(cacheKey);
+			if (!files) {
+				files = glob(patterns, { cwd: base }).then((result) => result.sort());
+				globCache.set(cacheKey, files);
+			}
+			const imports = [];
+			const id = this.imports.push(imports) - 1;
+			const search = stringifyQuery(query);
+			let code = "{";
+			for (const [i, item] of (await files).entries()) {
+				const importPath = this.formatImportPath(path.join(base, item)) + search;
+				if (eager) {
+					const name = `__fd_glob_${id}_${i}`;
+					imports.push(`import * as ${name} from ${JSON.stringify(importPath)}`);
+					code += `${JSON.stringify(item)}: ${name}, `;
+				} else code += `${JSON.stringify(item)}: () => import(${JSON.stringify(importPath)}), `;
+			}
+			code += "}";
+			return code;
+		},
+		formatImportPath(file) {
+			const relative = path.relative(dir, file);
+			const importPath = slash(relative);
+			if (path.isAbsolute(relative) || importPath.startsWith("../")) return importPath;
+			return `./${importPath}`;
+		}
+	};
+}
+/**
+* Serialize a query object into a `?`-prefixed, percent-encoded string.
+*/
+function stringifyQuery(query = {}) {
+	const searchParams = new URLSearchParams();
+	for (const [k, v] of Object.entries(query)) if (v !== void 0) searchParams.set(k, v);
+	return searchParams.size > 0 ? `?${searchParams.toString().replaceAll(".", "%2E")}` : "";
+}
+/**
+* convert into POSIX & relative file paths, such that Vite can accept it.
+*/
+function normalizeViteGlobPath(file) {
+	if (file.startsWith("!")) return `!${normalizeViteGlobPath(file.slice(1))}`;
+	file = slash(file);
+	if (file.startsWith("./")) return file;
+	if (file.startsWith("/")) return `.${file}`;
+	return `./${file}`;
+}
+function slash(path) {
+	if (path.startsWith("\\\\?\\")) return path;
+	return path.replaceAll("\\", "/");
+}
+// src/macro/options.ts
+const MacroModuleId = "fumadocs-mdx/macro";
+/**
+* Modules in `node_modules` never use the macro API.
+*/
+const NodeModulesRegex = /[\\/]node_modules[\\/]/;
+/**
+* One pattern per extension: brace expansion (`*.{js,ts}`) isn't understood by every glob engine
+* these are handed to (Turbopack rule keys in particular).
+*/
+const DefaultInclude = [
+	"**/*.js",
+	"**/*.jsx",
+	"**/*.mjs",
+	"**/*.ts",
+	"**/*.tsx",
+	"**/*.mts"
+];
+/**
+* Match absolute paths of modules, including those outside of root (e.g. workspace packages).
+*
+* @param root - project root, `include` patterns are relative to it
+*/
+function createMacroMatcher(root, { include }) {
+	const isIncluded = picomatch(include, {
+		basename: true,
+		windows: true
+	});
+	return (file) => !NodeModulesRegex.test(file) && isIncluded(slash(path.relative(root, file)));
+}
+/**
+* @returns `undefined` when the macro API is disabled.
+*/
+function resolveMacroOptions(option) {
+	if (option === false) return;
+	const { include = DefaultInclude } = option ?? {};
+	return { include: typeof include === "string" ? [include] : include };
+}
+export { createCodegen as a, resolveMacroOptions as i, NodeModulesRegex as n, slash as o, createMacroMatcher as r, MacroModuleId as t };

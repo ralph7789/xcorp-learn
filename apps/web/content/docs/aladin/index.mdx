@@ -1,0 +1,27 @@
+---
+title: Aladin AI architecture
+description: How the components of Aladin AI fit together.
+---
+
+Aladin AI is a conversational AI platform built from several services.
+
+## Components
+
+| Component | Technology | Role |
+| --- | --- | --- |
+| Frontend | React, Vite, Tailwind CSS, Radix UI, TanStack Query | Chat interface, sign-in state, streaming responses |
+| Core backend | Node.js, Express, Mongoose | Authentication, chat history, agents and plugins; routes requests to AI services |
+| RAG API | Python, FastAPI, LangChain | Parses and chunks documents and creates embeddings |
+| LiteLLM proxy | LiteLLM | One gateway for several model providers, with rate limiting and cost tracking |
+| MongoDB | — | Users, chat sessions, messages, configuration |
+| pgvector (PostgreSQL) | — | Vector embeddings and LiteLLM metadata |
+| Meilisearch | — | Search across past conversations |
+
+## How a message is processed
+
+1. The frontend sends the message to the core backend.
+2. The backend validates the session and checks quotas.
+3. If the chat involves a document, the backend asks the RAG API for relevant passages.
+4. The backend builds the prompt and sends it through the LiteLLM proxy.
+5. Tokens stream back to the frontend as server-sent events.
+6. The finished message is saved in MongoDB and indexed in Meilisearch.

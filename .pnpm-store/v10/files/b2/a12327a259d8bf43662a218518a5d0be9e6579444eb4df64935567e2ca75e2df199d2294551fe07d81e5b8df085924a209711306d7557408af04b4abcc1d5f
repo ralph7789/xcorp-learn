@@ -1,0 +1,13 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/schedule-warm-up.js
+const WARM_UP_IDLE_TIMEOUT_MS = 1e3;
+function scheduleWarmUp(task) {
+	if (typeof window === "undefined") return () => {};
+	const idleWindow = window;
+	if (typeof idleWindow.requestIdleCallback === "function") {
+		const handle2 = idleWindow.requestIdleCallback(task, { timeout: WARM_UP_IDLE_TIMEOUT_MS });
+		return () => idleWindow.cancelIdleCallback?.(handle2);
+	}
+	const handle = window.setTimeout(task, 200);
+	return () => window.clearTimeout(handle);
+}
+export { WARM_UP_IDLE_TIMEOUT_MS, scheduleWarmUp };

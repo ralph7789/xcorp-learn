@@ -1,0 +1,12 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/gesture-shared.js
+function distance(ax, ay, bx, by) {
+	return Math.hypot(ax - bx, ay - by);
+}
+function clamp(value, min, max) {
+	return Math.min(Math.max(value, min), max);
+}
+function round(value, decimals) {
+	const factor = 10 ** decimals;
+	return Math.round(value * factor) / factor;
+}
+export { clamp, distance, round };

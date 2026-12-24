@@ -1,0 +1,6 @@
+"use client";
+import { createContext, useContext } from "react";
+// ../../node_modules/.pnpm/lucide-react@1.87.0_@types+react@19.3.3_react@19.3.1/node_modules/lucide-react/dist/esm/context.mjs
+const LucideContext = createContext({});
+const useLucideContext = () => useContext(LucideContext);
+export { useLucideContext };

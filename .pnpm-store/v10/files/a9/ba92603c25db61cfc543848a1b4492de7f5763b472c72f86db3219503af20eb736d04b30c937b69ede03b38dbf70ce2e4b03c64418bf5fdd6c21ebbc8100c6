@@ -1,0 +1,56 @@
+"use client";
+import { jsx } from "react/jsx-runtime";
+import * as React from "react";
+import * as ReactDOM from "react-dom";
+import { LightboxPortalDataAttributes } from "./lightbox-data-attributes.js";
+import { LightboxDocumentCssVars } from "./lightbox-css-vars.js";
+import { resolveViewTransitionTiming } from "./vt-timing.js";
+import { useLightboxContext } from "./lightbox-context.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-portal.js
+const useLayoutEffect = typeof window !== "undefined" ? React.useLayoutEffect : React.useEffect;
+const LightboxPortalContext = React.createContext({ keepMounted: false });
+function useLightboxPortalContext() {
+	return React.useContext(LightboxPortalContext);
+}
+function isRefObject(value) {
+	return typeof value === "object" && value !== null && "current" in value;
+}
+function resolvePortalTarget(container) {
+	if (container === null) return "inplace";
+	if (container === void 0) return typeof document !== "undefined" ? document.body : null;
+	if (isRefObject(container)) return container.current;
+	return container;
+}
+const LightboxPortal = React.forwardRef(function LightboxPortal2(props, forwardedRef) {
+	const { children, container, keepMounted = false, className, style, ...rest } = props;
+	const { mounted, transitionPreset, dirAttribute } = useLightboxContext();
+	const timing = resolveViewTransitionTiming(transitionPreset);
+	const hostStyle = {
+		[LightboxDocumentCssVars.vtDuration]: `${timing.duration}ms`,
+		[LightboxDocumentCssVars.vtEasing]: timing.cssEasing,
+		[LightboxDocumentCssVars.vtRootEasing]: timing.cssRootEasing,
+		...style
+	};
+	const [portalTarget, setPortalTarget] = React.useState(() => resolvePortalTarget(container));
+	const contextValue = React.useMemo(() => ({ keepMounted }), [keepMounted]);
+	useLayoutEffect(() => {
+		setPortalTarget(resolvePortalTarget(container));
+	}, [container]);
+	if (!(mounted || keepMounted) || portalTarget === null) return null;
+	const host = /* @__PURE__ */ jsx(LightboxPortalContext.Provider, {
+		value: contextValue,
+		children: /* @__PURE__ */ jsx("div", {
+			ref: forwardedRef,
+			className,
+			style: hostStyle,
+			dir: dirAttribute,
+			...rest,
+			[LightboxPortalDataAttributes.portal]: "",
+			children
+		})
+	});
+	if (portalTarget === "inplace") return host;
+	return ReactDOM.createPortal(host, portalTarget);
+});
+LightboxPortal.displayName = "LightboxPortal";
+export { LightboxPortal, useLightboxPortalContext };

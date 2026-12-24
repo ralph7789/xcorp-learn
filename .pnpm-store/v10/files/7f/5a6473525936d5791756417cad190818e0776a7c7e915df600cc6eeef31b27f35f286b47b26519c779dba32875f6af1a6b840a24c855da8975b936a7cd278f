@@ -1,0 +1,233 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.IVFVectorIndex = void 0;
+exports.ivf = ivf;
+const vector_kmeans_js_1 = require("./vector-kmeans.js");
+const vector_math_js_1 = require("./vector-math.js");
+const vector_js_1 = require("./vector.js");
+const vector_quantized_js_1 = require("./vector-quantized.js");
+const vector_quantization_js_1 = require("./vector-quantization.js");
+function removeFromList(list, id) {
+    const index = list.indexOf(id);
+    if (index === -1) {
+        return;
+    }
+    const lastIndex = list.length - 1;
+    if (index !== lastIndex) {
+        list[index] = list[lastIndex];
+    }
+    list.pop();
+}
+class IVFVectorIndex {
+    size;
+    nlist;
+    nprobe;
+    trainMin;
+    vectors = new Map();
+    lists = [];
+    idToCluster = new Map();
+    centroids = [];
+    trained = false;
+    constructor(size, nlist, nprobe, trainMin) {
+        this.size = size;
+        this.nlist = nlist;
+        this.nprobe = nprobe;
+        this.trainMin = trainMin;
+        this.lists = Array.from({ length: nlist }, () => []);
+    }
+    add(internalDocumentId, value) {
+        const stored = new Float32Array(value);
+        (0, vector_math_js_1.normalizeVector)(stored, this.size);
+        const previousCluster = this.idToCluster.get(internalDocumentId);
+        if (previousCluster !== undefined) {
+            removeFromList(this.lists[previousCluster], internalDocumentId);
+        }
+        this.vectors.set(internalDocumentId, stored);
+        if (!this.trained) {
+            if (this.vectors.size >= this.trainMin) {
+                this.train();
+            }
+            return;
+        }
+        const cluster = (0, vector_math_js_1.nearestCentroidIndex)(stored, this.centroids, this.size);
+        this.idToCluster.set(internalDocumentId, cluster);
+        this.lists[cluster].push(internalDocumentId);
+    }
+    remove(internalDocumentId) {
+        const cluster = this.idToCluster.get(internalDocumentId);
+        if (cluster !== undefined) {
+            removeFromList(this.lists[cluster], internalDocumentId);
+            this.idToCluster.delete(internalDocumentId);
+        }
+        this.vectors.delete(internalDocumentId);
+    }
+    // The normalized copy of the vector, as the index searches on it
+    getVector(internalDocumentId) {
+        return this.vectors.get(internalDocumentId);
+    }
+    find(vector, similarity, whereFiltersIDs) {
+        const queryVector = new Float32Array(vector);
+        if ((0, vector_math_js_1.normalizeVector)(queryVector, this.size) === 0) {
+            return [];
+        }
+        if (!this.trained) {
+            const bruteForceVectors = new Map();
+            for (const [id, stored] of this.vectors) {
+                bruteForceVectors.set(id, [1, stored]);
+            }
+            return (0, vector_js_1.findSimilarVectors)(queryVector, whereFiltersIDs, bruteForceVectors, this.size, similarity);
+        }
+        const probeCentroids = (0, vector_kmeans_js_1.getProbeCentroids)(queryVector, this.centroids, this.nprobe, this.size);
+        const candidateIds = new Set();
+        for (const cluster of probeCentroids) {
+            const list = this.lists[cluster];
+            for (let i = 0; i < list.length; i++) {
+                const id = list[i];
+                if (!whereFiltersIDs || whereFiltersIDs.has(id)) {
+                    candidateIds.add(id);
+                }
+            }
+        }
+        const candidateVectors = new Map();
+        for (const id of candidateIds) {
+            const stored = this.vectors.get(id);
+            if (stored) {
+                candidateVectors.set(id, [1, stored]);
+            }
+        }
+        return (0, vector_js_1.findSimilarVectors)(queryVector, undefined, candidateVectors, this.size, similarity);
+    }
+    train() {
+        const entries = Array.from(this.vectors.entries());
+        const vectors = entries.map(([, vector]) => vector);
+        this.centroids = (0, vector_kmeans_js_1.trainCentroids)(vectors, this.nlist, this.size);
+        for (let i = 0; i < this.nlist; i++) {
+            this.lists[i] = [];
+        }
+        this.idToCluster.clear();
+        for (const [id, vector] of entries) {
+            const cluster = (0, vector_math_js_1.nearestCentroidIndex)(vector, this.centroids, this.size);
+            this.idToCluster.set(id, cluster);
+            this.lists[cluster].push(id);
+        }
+        this.trained = true;
+    }
+    toJSON() {
+        const vectors = [];
+        for (const [id, vector] of this.vectors) {
+            vectors.push([id, Array.from(vector)]);
+        }
+        return {
+            kind: 'ivf',
+            size: this.size,
+            nlist: this.nlist,
+            nprobe: this.nprobe,
+            trainMin: this.trainMin,
+            trained: this.trained,
+            centroids: this.centroids.map((centroid) => Array.from(centroid)),
+            lists: this.lists.map((list) => [...list]),
+            vectors
+        };
+    }
+    toBinarySnapshot() {
+        const ids = new Uint32Array(this.vectors.size);
+        const vectors = new Float32Array(this.vectors.size * this.size);
+        const clusters = new Int32Array(this.vectors.size);
+        let i = 0;
+        for (const [id, vector] of this.vectors) {
+            ids[i] = id;
+            vectors.set(vector, i * this.size);
+            clusters[i] = this.idToCluster.get(id) ?? -1;
+            i++;
+        }
+        const centroids = new Float32Array(this.centroids.length * this.size);
+        this.centroids.forEach((centroid, index) => centroids.set(centroid, index * this.size));
+        return {
+            meta: {
+                kind: 'ivf',
+                size: this.size,
+                nlist: this.nlist,
+                nprobe: this.nprobe,
+                trainMin: this.trainMin,
+                trained: this.trained,
+                count: ids.length
+            },
+            arrays: { ids, vectors, clusters, centroids }
+        };
+    }
+    static fromBinarySnapshot(snapshot) {
+        const meta = snapshot.meta;
+        const { ids, vectors, clusters, centroids } = snapshot.arrays;
+        const size = meta.size;
+        const index = new IVFVectorIndex(size, meta.nlist, meta.nprobe, meta.trainMin);
+        index.trained = meta.trained;
+        for (let c = 0; c < centroids.length / size; c++) {
+            index.centroids.push(centroids.slice(c * size, (c + 1) * size));
+        }
+        for (let i = 0; i < ids.length; i++) {
+            const id = ids[i];
+            index.vectors.set(id, vectors.slice(i * size, (i + 1) * size));
+            const cluster = clusters[i];
+            if (cluster >= 0) {
+                index.idToCluster.set(id, cluster);
+                index.lists[cluster].push(id);
+            }
+        }
+        return index;
+    }
+    static fromJSON(json) {
+        const raw = json;
+        const index = new IVFVectorIndex(raw.size, raw.nlist, raw.nprobe, raw.trainMin);
+        index.trained = raw.trained;
+        index.centroids = raw.centroids.map((centroid) => {
+            const stored = new Float32Array(centroid);
+            (0, vector_math_js_1.normalizeVector)(stored, raw.size);
+            return stored;
+        });
+        index.lists = raw.lists.map((list) => [...list]);
+        for (const [id, vector] of raw.vectors) {
+            const stored = new Float32Array(vector);
+            (0, vector_math_js_1.normalizeVector)(stored, raw.size);
+            index.vectors.set(id, stored);
+            if (raw.trained && index.centroids.length > 0) {
+                index.idToCluster.set(id, (0, vector_math_js_1.nearestCentroidIndex)(stored, index.centroids, raw.size));
+            }
+        }
+        return index;
+    }
+}
+exports.IVFVectorIndex = IVFVectorIndex;
+function ivf(options = {}) {
+    const quantizer = (0, vector_quantization_js_1.resolveQuantizer)(options.quantization);
+    const rescorer = (0, vector_quantization_js_1.resolveRescore)(options.rescore);
+    const factories = (0, vector_js_1.quantizerFactories)(quantizer);
+    if (rescorer && !quantizer) {
+        throw new Error('The rescore option requires a quantization other than "none".');
+    }
+    const fromJSON = (json) => (0, vector_quantized_js_1.isQuantizedVectorIndexPayload)(json) ? vector_quantized_js_1.QuantizedVectorIndex.fromJSON(json, factories) : IVFVectorIndex.fromJSON(json);
+    const fromBinarySnapshot = (snapshot) => (0, vector_quantized_js_1.isQuantizedVectorIndexPayload)(snapshot)
+        ? vector_quantized_js_1.QuantizedVectorIndex.fromBinarySnapshot(snapshot, factories)
+        : IVFVectorIndex.fromBinarySnapshot(snapshot);
+    return Object.assign((ctx) => {
+        const dim = options.dim ?? ctx.dim;
+        const nlist = options.nlist ?? 64;
+        const nprobe = options.nprobe ?? Math.max(1, Math.min(32, Math.floor(nlist / 4)));
+        const trainMin = options.trainMin ?? Math.min(nlist, 32);
+        if (!quantizer) {
+            return new IVFVectorIndex(dim, nlist, nprobe, trainMin);
+        }
+        return new vector_quantized_js_1.QuantizedVectorIndex({
+            dim,
+            quantizer: quantizer.create(dim),
+            rescorer: rescorer?.create(dim),
+            oversample: options.oversample,
+            rescoreMargin: options.rescoreMargin,
+            ivf: { nlist, nprobe, trainMin }
+        });
+    }, {
+        kind: 'ivf',
+        fromJSON,
+        fromBinarySnapshot
+    });
+}
+//# sourceMappingURL=vector-ivf.js.map

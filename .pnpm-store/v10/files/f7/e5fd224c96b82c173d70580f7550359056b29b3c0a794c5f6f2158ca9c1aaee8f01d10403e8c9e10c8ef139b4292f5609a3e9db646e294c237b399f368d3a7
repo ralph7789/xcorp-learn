@@ -1,0 +1,6 @@
+// src/loaders/index.ts
+const metaLoaderGlob = /(\.(json|yaml)|\/meta(\.[\w-]+)?\.[jt]sx?)\?.*macro_id=/;
+const metaLoaderFileGlob = /(\.(json|yaml)|\/meta(\.[\w-]+)?\.[jt]sx?)$/;
+const metaLoaderQueryGlob = /[?&]macro_id=/;
+const mdxLoaderGlob = /\.mdx?(\?.+?)?$/;
+export { metaLoaderQueryGlob as i, metaLoaderFileGlob as n, metaLoaderGlob as r, mdxLoaderGlob as t };

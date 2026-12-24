@@ -1,0 +1,21 @@
+import { Options } from "remark-rehype";
+import { Compatible } from "vfile";
+import { t as Components } from "../hast-to-jsx-HWM6KMnD.js";
+import { PluggableList } from "unified";
+import { FC } from "react";
+export interface MarkdownRendererOptions {
+  remarkPlugins?: PluggableList;
+  rehypePlugins?: PluggableList;
+  remarkRehypeOptions?: Options;
+}
+export interface MarkdownRenderer {
+  Markdown: FC<MarkdownProps>;
+  MarkdownServer: FC<Omit<MarkdownProps, 'async'>>;
+}
+export interface MarkdownProps {
+  async?: boolean;
+  components?: Partial<Components>;
+  children: Compatible;
+}
+export declare function createMarkdownRenderer({ rehypePlugins, remarkPlugins, remarkRehypeOptions }?: MarkdownRendererOptions): MarkdownRenderer;
+export declare function Markdown(props: MarkdownProps & MarkdownRendererOptions): Promise<import("react").ReactNode> | import("react").ReactNode;

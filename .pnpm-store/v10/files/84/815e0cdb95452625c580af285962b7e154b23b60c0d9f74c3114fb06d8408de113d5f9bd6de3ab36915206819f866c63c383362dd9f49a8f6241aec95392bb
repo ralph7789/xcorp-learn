@@ -1,0 +1,30 @@
+"use client";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-store.js
+function createLightboxStore(initial) {
+	let state = initial;
+	const listeners = /* @__PURE__ */ new Set();
+	return {
+		getState: () => state,
+		setStateSilent: (next) => {
+			state = next;
+		},
+		notify: () => {
+			listeners.forEach((listener) => listener());
+		},
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		}
+	};
+}
+function hotStateEqual(a, b) {
+	return a.open === b.open && a.activeIndex === b.activeIndex && a.activeItemId === b.activeItemId && a.resolvingOpen === b.resolvingOpen && a.itemCount === b.itemCount && a.loop === b.loop && a.hasTablist === b.hasTablist && a.morphTo === b.morphTo && a.viewTransition === b.viewTransition;
+}
+function useLightboxStoreValue(store, selector) {
+	const getSnapshot = () => selector(store.getState());
+	return React.useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
+}
+export { createLightboxStore, hotStateEqual, useLightboxStoreValue };

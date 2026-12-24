@@ -1,0 +1,37 @@
+import type { InternalDocumentID } from '../components/internal-document-id-store.js';
+import type { VectorIndexFactory, VectorIndexLike } from '../types.js';
+import { QuantizedVectorIndex } from './vector-quantized.js';
+import { type QuantizationOptions, type VectorBinarySnapshot, type VectorQuantizerFactory } from './vector-quantization.js';
+export type Magnitude = number;
+export type VectorType = Float32Array;
+export type VectorTypeLike = number[] | VectorType;
+export type SimilarVector = [number, number];
+export declare const DEFAULT_SIMILARITY = 0.8;
+export { getMagnitude, normalizeVector, dotProduct } from './vector-math.js';
+export declare class VectorIndex implements VectorIndexLike {
+    size: number;
+    private vectors;
+    constructor(size: number);
+    add(internalDocumentId: InternalDocumentID, value: VectorTypeLike): void;
+    remove(internalDocumentId: InternalDocumentID): void;
+    getVector(internalDocumentId: InternalDocumentID): VectorType | undefined;
+    find(vector: VectorTypeLike, similarity: number, whereFiltersIDs: Set<InternalDocumentID> | undefined): SimilarVector[];
+    toJSON(): {
+        kind: 'flat';
+        size: number;
+        vectors: [InternalDocumentID, [Magnitude, number[]]][];
+    };
+    toBinarySnapshot(): VectorBinarySnapshot;
+    static fromBinarySnapshot(snapshot: VectorBinarySnapshot): VectorIndex | QuantizedVectorIndex;
+    static fromJSON(json: unknown): VectorIndex | QuantizedVectorIndex;
+}
+export type FlatOptions = QuantizationOptions;
+/**
+ * Flat (exhaustive) vector index. Every query is compared with every stored vector.
+ *
+ * With `quantization: 'int8' | 'binary'` (or a quantizer from a plugin) vectors are stored as compact codes in one
+ * contiguous buffer instead of one Float32Array per vector.
+ */
+export declare function flat(options?: FlatOptions): VectorIndexFactory;
+export declare function quantizerFactories(quantizer: VectorQuantizerFactory | undefined): Record<string, VectorQuantizerFactory | undefined>;
+export declare function findSimilarVectors(targetVector: Float32Array, keys: Set<InternalDocumentID> | undefined, vectors: Map<InternalDocumentID, [Magnitude, VectorType]>, length: number, threshold: number): SimilarVector[];

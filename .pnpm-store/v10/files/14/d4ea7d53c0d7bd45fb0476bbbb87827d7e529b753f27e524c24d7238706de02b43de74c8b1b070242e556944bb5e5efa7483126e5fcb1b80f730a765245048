@@ -1,0 +1,6 @@
+import { LightboxDocumentDataAttributes, LightboxTriggerDataAttributes } from "./lightbox-data-attributes.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/morph-target-hide.js
+const MORPH_TARGET_HIDE_MARKER = "data-ramka-morph-target-hide";
+const MORPH_TARGET_HIDE_HREF = "ramka-morph-target-hide";
+const MORPH_TARGET_HIDE_CSS = `[${LightboxTriggerDataAttributes.morphTarget}]{opacity:0;transition:opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);}:root[${LightboxDocumentDataAttributes.viewTransition}] [${LightboxTriggerDataAttributes.morphTarget}]{transition:none;}`;
+export { MORPH_TARGET_HIDE_CSS, MORPH_TARGET_HIDE_HREF, MORPH_TARGET_HIDE_MARKER };

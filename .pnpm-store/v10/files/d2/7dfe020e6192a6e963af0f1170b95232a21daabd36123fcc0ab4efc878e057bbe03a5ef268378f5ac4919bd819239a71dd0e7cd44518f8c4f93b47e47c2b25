@@ -1,0 +1,18 @@
+"use client";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-zoom-context.js
+const ZoomContext = React.createContext(null);
+function useOptionalZoomContext() {
+	return React.useContext(ZoomContext);
+}
+const LightboxZoomPublishContext = React.createContext(null);
+function useLightboxZoomPublish() {
+	const ctx = React.useContext(LightboxZoomPublishContext);
+	if (!ctx) throw new Error("Lightbox zoom bridge must be used within a Lightbox.Root");
+	return ctx;
+}
+const LightboxActiveZoomContext = React.createContext(null);
+function useOptionalActiveZoom() {
+	return React.useContext(LightboxActiveZoomContext);
+}
+export { LightboxActiveZoomContext, LightboxZoomPublishContext, ZoomContext, useLightboxZoomPublish, useOptionalActiveZoom, useOptionalZoomContext };

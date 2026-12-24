@@ -1,0 +1,17 @@
+import { i as toWebpack } from "../adapter-DXCmGp3J.js";
+import { t as createMetaLoader } from "../meta-s0tOa1tf.js";
+// src/webpack/meta.ts
+const instances = /* @__PURE__ */ new Map();
+const loader = function(source) {
+	const callback = this.async();
+	const options = this.getOptions();
+	this.cacheable(true);
+	const jsonOutput = options.type === "turbopack" ? "js" : "json";
+	let instance = instances.get(jsonOutput);
+	if (!instance) {
+		instance = toWebpack(createMetaLoader({ json: jsonOutput }));
+		instances.set(jsonOutput, instance);
+	}
+	instance.call(this, source, callback);
+};
+export { loader as default };

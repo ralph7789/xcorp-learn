@@ -1,0 +1,7 @@
+import { TOCItemType } from "fumadocs-core/toc";
+import { Collapsible } from "./ui/collapsible.js";
+import { ComponentProps } from "react";
+export interface InlineTocProps extends ComponentProps<typeof Collapsible> {
+  items: TOCItemType[];
+}
+export declare function InlineTOC({ items, className, ...props }: InlineTocProps): import("react").JSX.Element;

@@ -1,0 +1,96 @@
+import { n as createStandaloneConfigLoader, o as createMdxLoader } from "../config-DbbRlDzW.js";
+import { i as toWebpack } from "../adapter-DXCmGp3J.js";
+import { i as createCore } from "../env-BGJ8IGDD.js";
+import { t as MacroCollector } from "../eval-CEKDZwOq.js";
+import { t as createNextEvaluator } from "../evaluate-9RQ72jFa.js";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { n as NodeModulesRegex } from "../options-DrblnqVF.js";
+// src/bun/evaluate.ts
+/**
+* Bundle the module with Bun into `outDir`, then import it. Packages in `node_modules` are imported by their paths: a
+* workspace package can't resolve its own dependencies from `outDir`.
+*
+* @param tsconfig - the tsconfig of the app, in place of the ones that Bun finds
+*/
+function createBunEvaluator(outDir, tsconfig) {
+	return async (entry, { transform, compiler } = {}) => {
+		const { outputs } = await Bun.build({
+			entrypoints: [entry],
+			target: "bun",
+			tsconfig,
+			plugins: [{
+				name: "fumadocs-mdx:evaluate",
+				setup(build) {
+					build.onResolve({ filter: /^[^./]/ }, ({ path: request, resolveDir }) => {
+						if (path.isAbsolute(request)) return;
+						try {
+							const resolved = Bun.resolveSync(request, resolveDir);
+							if (NodeModulesRegex.test(resolved)) return {
+								path: resolved,
+								external: true
+							};
+						} catch {}
+					});
+					build.onLoad({ filter: /.*/ }, async ({ path: file }) => {
+						if (NodeModulesRegex.test(file)) return;
+						compiler?.addDependency(file);
+						if (!transform || !/\.[cm]?[jt]sx?$/.test(file)) return;
+						const code = await Bun.file(file).text();
+						return { contents: transform(code, file) ?? code };
+					});
+				}
+			}]
+		});
+		const file = path.join(outDir, `evaluate-${randomUUID()}.mjs`);
+		await Bun.write(file, outputs[0]);
+		try {
+			return await import(
+				/* turbopackIgnore: true */
+				pathToFileURL(file).href
+);
+		} finally {
+			await fs.rm(file, { force: true });
+		}
+	};
+}
+// src/webpack/index.ts
+let configLoader;
+/**
+* the mdx & meta loaders are separate modules, they share this instance (and hence one evaluation of the config and
+* each macro module).
+*/
+function getConfigLoader(options) {
+	if (configLoader) return configLoader;
+	const core = createCore({
+		environment: "webpack",
+		outDir: options.outDir,
+		configPath: options.configPath,
+		evaluate: process.versions.bun ? createBunEvaluator(options.outDir, options.tsconfigPath) : createNextEvaluator(process.cwd(), options),
+		plugins: [{ config: (config) => ({
+			experimentalBuildCache: options.sharedDir,
+			...config
+		}) }]
+	});
+	if (options.macro) core.macro = new MacroCollector({
+		root: core.root,
+		isDev: options.isDev,
+		evaluate: core.evaluate
+	});
+	return configLoader = createStandaloneConfigLoader({
+		core,
+		mode: options.isDev ? "dev" : "production"
+	});
+}
+// src/webpack/mdx.ts
+let instance;
+const loader = function loader(source) {
+	const callback = this.async();
+	const options = this.getOptions();
+	this.cacheable(true);
+	if (!instance) instance = toWebpack(createMdxLoader(getConfigLoader(options)));
+	instance.call(this, source, callback);
+};
+export { loader as default };

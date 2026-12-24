@@ -1,0 +1,73 @@
+import { findInternalDocumentId } from "./internal-document-id-store.js";
+export function create(_, sharedInternalDocumentStore) {
+	return {
+		sharedInternalDocumentStore,
+		docs: {},
+		count: 0
+	};
+}
+export function get(store, id) {
+	const internalId = findInternalDocumentId(store.sharedInternalDocumentStore, id);
+	return internalId === undefined ? undefined : store.docs[internalId];
+}
+export function getMultiple(store, ids) {
+	const idsLength = ids.length;
+	const found = Array.from({ length: idsLength });
+	for (let i = 0; i < idsLength; i++) {
+		const internalId = findInternalDocumentId(store.sharedInternalDocumentStore, ids[i]);
+		found[i] = internalId === undefined ? undefined : store.docs[internalId];
+	}
+	return found;
+}
+export function getAll(store) {
+	return store.docs;
+}
+export function store(store, id, internalId, doc) {
+	if (typeof store.docs[internalId] !== "undefined") {
+		return false;
+	}
+	store.docs[internalId] = doc;
+	store.count++;
+	return true;
+}
+export function remove(store, id) {
+	const internalId = findInternalDocumentId(store.sharedInternalDocumentStore, id);
+	if (internalId === undefined || typeof store.docs[internalId] === "undefined") {
+		return false;
+	}
+	delete store.docs[internalId];
+	store.count--;
+	return true;
+}
+export function count(store) {
+	return store.count;
+}
+export function load(sharedInternalDocumentStore, raw) {
+	const rawDocument = raw;
+	return {
+		docs: rawDocument.docs,
+		count: rawDocument.count,
+		sharedInternalDocumentStore
+	};
+}
+export function save(store) {
+	return {
+		docs: store.docs,
+		count: store.count
+	};
+}
+export function createDocumentsStore() {
+	return {
+		create,
+		get,
+		getMultiple,
+		getAll,
+		store,
+		remove,
+		count,
+		load,
+		save
+	};
+}
+
+//# sourceMappingURL=documents-store.js.map

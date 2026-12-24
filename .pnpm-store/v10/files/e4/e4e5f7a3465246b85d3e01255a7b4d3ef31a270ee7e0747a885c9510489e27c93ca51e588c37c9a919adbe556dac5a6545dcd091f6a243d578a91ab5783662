@@ -1,0 +1,24 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/reveal-wait.js
+const REVEAL_TRIGGER_MAX_FRAMES = 8;
+const REVEAL_TRIGGER_STABLE_FRAMES = 2;
+function waitForStableTrigger(getTrigger, signal, onSettled) {
+	let frames = 0;
+	let stableFrames = 0;
+	let lastRect = null;
+	const tick = () => {
+		if (signal.aborted) return;
+		frames += 1;
+		const rect = getTrigger()?.getBoundingClientRect();
+		if (rect) {
+			stableFrames = lastRect && rect.top === lastRect.top && rect.left === lastRect.left && rect.width === lastRect.width && rect.height === lastRect.height ? stableFrames + 1 : 0;
+			lastRect = rect;
+		}
+		if (stableFrames >= REVEAL_TRIGGER_STABLE_FRAMES || frames >= REVEAL_TRIGGER_MAX_FRAMES) {
+			onSettled();
+			return;
+		}
+		requestAnimationFrame(tick);
+	};
+	requestAnimationFrame(tick);
+}
+export { waitForStableTrigger };

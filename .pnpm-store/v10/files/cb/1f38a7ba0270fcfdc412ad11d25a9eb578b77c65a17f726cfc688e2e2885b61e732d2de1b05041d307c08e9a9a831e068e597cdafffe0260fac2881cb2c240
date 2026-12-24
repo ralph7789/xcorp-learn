@@ -1,0 +1,7 @@
+import { t as applyMdxPreset } from "../preset-BwkbRARv.js";
+import { remarkInclude } from "fumadocs-core/mdx-plugins/remark-include";
+// src/config/define.ts
+function defineConfig(config = {}) {
+	return config;
+}
+export { applyMdxPreset, defineConfig, remarkInclude };

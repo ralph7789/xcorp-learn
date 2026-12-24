@@ -1,0 +1,20 @@
+import { toJsx } from "../utils/hast-to-jsx.js";
+import { t as createHighlights } from "../highlights-CaCtdQlG.js";
+// src/highlight/index.ts
+let defaultHighlighter;
+async function highlightHast(code, { lang, structure, meta, highlighter, ...options }) {
+	if (!highlighter) {
+		const base = defaultHighlighter ??= createHighlights();
+		highlighter = Object.keys(options).length > 0 ? base.override(options) : base;
+	}
+	await highlighter.loadLanguage?.(lang);
+	return highlighter.codeToHast(code, {
+		lang,
+		structure,
+		meta
+	});
+}
+async function highlight(code, { components, ...options }) {
+	return toJsx(await highlightHast(code, options), { components });
+}
+export { highlight, highlightHast };

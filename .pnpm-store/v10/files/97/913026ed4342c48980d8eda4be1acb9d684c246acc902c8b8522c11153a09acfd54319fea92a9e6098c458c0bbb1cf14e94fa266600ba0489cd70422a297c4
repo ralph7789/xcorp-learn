@@ -1,0 +1,3 @@
+import { G as MDXPresetOptions, K as applyMdxPreset, U as PostprocessOptions, W as DefaultMDXOptions, c as GlobalConfig, l as SatteriPresetOptions, u as defineConfig } from "../core-Cm36WOux.js";
+import { remarkInclude } from "fumadocs-core/mdx-plugins/remark-include";
+export { DefaultMDXOptions, GlobalConfig, MDXPresetOptions, type PostprocessOptions, type SatteriPresetOptions, applyMdxPreset, defineConfig, remarkInclude };

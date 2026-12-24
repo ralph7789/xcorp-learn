@@ -1,0 +1,2 @@
+import remarkGfm, { Options as RemarkGfmOptions } from "remark-gfm";
+export { remarkGfm as n, RemarkGfmOptions as t };

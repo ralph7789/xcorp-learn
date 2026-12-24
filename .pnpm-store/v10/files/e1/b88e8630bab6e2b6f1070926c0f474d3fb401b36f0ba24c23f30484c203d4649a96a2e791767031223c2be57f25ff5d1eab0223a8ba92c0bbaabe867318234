@@ -1,0 +1,50 @@
+"use client";
+import * as React from "react";
+import { LightboxBackdropDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxContext } from "./lightbox-context.js";
+import { useLightboxPortalContext } from "./lightbox-portal.js";
+import { inertWhen } from "../react-compat.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-backdrop.js
+const BACKDROP_OPEN_HOOK = { [LightboxBackdropDataAttributes.open]: "" };
+const BACKDROP_CLOSED_HOOK = { [LightboxBackdropDataAttributes.closed]: "" };
+const backdropStateAttributesMapping = { open: (value) => value ? BACKDROP_OPEN_HOOK : BACKDROP_CLOSED_HOOK };
+const LightboxBackdrop = React.forwardRef(function LightboxBackdrop2(props, forwardedRef) {
+	const { render, ...elementProps } = props;
+	const { open, mounted, preparing, setOpen, backdropElementRef } = useLightboxContext();
+	const { keepMounted } = useLightboxPortalContext();
+	const present = mounted || keepMounted;
+	const parked = keepMounted && !mounted;
+	const mergedRefCallback = React.useCallback((node) => {
+		backdropElementRef.current = node;
+		if (typeof forwardedRef === "function") forwardedRef(node);
+		else if (forwardedRef) forwardedRef.current = node;
+	}, [forwardedRef, backdropElementRef]);
+	const handleClick = React.useCallback(() => {
+		if (!mounted) return;
+		setOpen(false, { focusVisible: false });
+	}, [mounted, setOpen]);
+	const state = React.useMemo(() => ({ open }), [open]);
+	const rendered = useRender({
+		render,
+		ref: mergedRefCallback,
+		state,
+		stateAttributesMapping: backdropStateAttributesMapping,
+		props: mergeProps({
+			[LightboxBackdropDataAttributes.backdrop]: "",
+			"aria-hidden": true,
+			...inertWhen(parked),
+			onClick: handleClick,
+			style: {
+				...preparing || parked ? { visibility: "hidden" } : null,
+				...parked ? { pointerEvents: "none" } : null
+			}
+		}, elementProps),
+		defaultTagName: "div"
+	});
+	if (!present) return null;
+	return rendered;
+});
+LightboxBackdrop.displayName = "LightboxBackdrop";
+export { LightboxBackdrop };

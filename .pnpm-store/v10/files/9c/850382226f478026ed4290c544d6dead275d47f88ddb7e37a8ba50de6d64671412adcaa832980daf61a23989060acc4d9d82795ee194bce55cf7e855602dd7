@@ -1,0 +1,114 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-data-attributes.js
+var LightboxTriggerDataAttributes = /* @__PURE__ */ ((LightboxTriggerDataAttributes2) => {
+	LightboxTriggerDataAttributes2["trigger"] = "data-ramka-trigger";
+	LightboxTriggerDataAttributes2["open"] = "data-popup-open";
+	LightboxTriggerDataAttributes2["active"] = "data-active";
+	LightboxTriggerDataAttributes2["morphTarget"] = "data-morph-target";
+	LightboxTriggerDataAttributes2["crossfade"] = "data-crossfade";
+	return LightboxTriggerDataAttributes2;
+})(LightboxTriggerDataAttributes || {});
+var LightboxPortalDataAttributes = /* @__PURE__ */ ((LightboxPortalDataAttributes2) => {
+	LightboxPortalDataAttributes2["portal"] = "data-ramka-portal";
+	return LightboxPortalDataAttributes2;
+})(LightboxPortalDataAttributes || {});
+var LightboxContentDataAttributes = /* @__PURE__ */ ((LightboxContentDataAttributes2) => {
+	LightboxContentDataAttributes2["content"] = "data-ramka-content";
+	LightboxContentDataAttributes2["open"] = "data-open";
+	LightboxContentDataAttributes2["closed"] = "data-closed";
+	LightboxContentDataAttributes2["pulling"] = "data-pulling";
+	LightboxContentDataAttributes2["pullSnapping"] = "data-pull-snapping";
+	LightboxContentDataAttributes2["pullDismissing"] = "data-pull-dismissing";
+	LightboxContentDataAttributes2["zooming"] = "data-zooming";
+	LightboxContentDataAttributes2["zoomed"] = "data-zoomed";
+	return LightboxContentDataAttributes2;
+})(LightboxContentDataAttributes || {});
+var LightboxBackdropDataAttributes = /* @__PURE__ */ ((LightboxBackdropDataAttributes2) => {
+	LightboxBackdropDataAttributes2["backdrop"] = "data-ramka-backdrop";
+	LightboxBackdropDataAttributes2["open"] = "data-open";
+	LightboxBackdropDataAttributes2["closed"] = "data-closed";
+	LightboxBackdropDataAttributes2["pulling"] = "data-pulling";
+	LightboxBackdropDataAttributes2["pullSnapping"] = "data-pull-snapping";
+	return LightboxBackdropDataAttributes2;
+})(LightboxBackdropDataAttributes || {});
+var LightboxCloseDataAttributes = /* @__PURE__ */ ((LightboxCloseDataAttributes2) => {
+	LightboxCloseDataAttributes2["close"] = "data-ramka-close";
+	return LightboxCloseDataAttributes2;
+})(LightboxCloseDataAttributes || {});
+var LightboxItemDataAttributes = /* @__PURE__ */ ((LightboxItemDataAttributes2) => {
+	LightboxItemDataAttributes2["item"] = "data-ramka-item";
+	LightboxItemDataAttributes2["active"] = "data-active";
+	LightboxItemDataAttributes2["index"] = "data-index";
+	LightboxItemDataAttributes2["skipFade"] = "data-skip-fade";
+	LightboxItemDataAttributes2["ssrActive"] = "data-ssr-active";
+	return LightboxItemDataAttributes2;
+})(LightboxItemDataAttributes || {});
+var LightboxSlidesDataAttributes = /* @__PURE__ */ ((LightboxSlidesDataAttributes2) => {
+	LightboxSlidesDataAttributes2["slides"] = "data-ramka-slides";
+	LightboxSlidesDataAttributes2["activeIndex"] = "data-active-index";
+	LightboxSlidesDataAttributes2["direction"] = "data-direction";
+	LightboxSlidesDataAttributes2["orientation"] = "data-orientation";
+	LightboxSlidesDataAttributes2["ssrShift"] = "data-ssr-shift";
+	return LightboxSlidesDataAttributes2;
+})(LightboxSlidesDataAttributes || {});
+var LightboxSlideDataAttributes = /* @__PURE__ */ ((LightboxSlideDataAttributes2) => {
+	LightboxSlideDataAttributes2["slide"] = "data-ramka-slide";
+	return LightboxSlideDataAttributes2;
+})(LightboxSlideDataAttributes || {});
+var LightboxCounterDataAttributes = /* @__PURE__ */ ((LightboxCounterDataAttributes2) => {
+	LightboxCounterDataAttributes2["counter"] = "data-ramka-counter";
+	return LightboxCounterDataAttributes2;
+})(LightboxCounterDataAttributes || {});
+var LightboxCaptionDataAttributes = /* @__PURE__ */ ((LightboxCaptionDataAttributes2) => {
+	LightboxCaptionDataAttributes2["caption"] = "data-ramka-caption";
+	LightboxCaptionDataAttributes2["hasCaption"] = "data-has-caption";
+	return LightboxCaptionDataAttributes2;
+})(LightboxCaptionDataAttributes || {});
+var LightboxThumbnailGroupDataAttributes = /* @__PURE__ */ ((LightboxThumbnailGroupDataAttributes2) => {
+	LightboxThumbnailGroupDataAttributes2["thumbnailGroup"] = "data-ramka-thumbnail-group";
+	LightboxThumbnailGroupDataAttributes2["focusWithin"] = "data-focus-within";
+	return LightboxThumbnailGroupDataAttributes2;
+})(LightboxThumbnailGroupDataAttributes || {});
+var LightboxThumbnailDataAttributes = /* @__PURE__ */ ((LightboxThumbnailDataAttributes2) => {
+	LightboxThumbnailDataAttributes2["thumbnail"] = "data-ramka-thumbnail";
+	LightboxThumbnailDataAttributes2["active"] = "data-active";
+	LightboxThumbnailDataAttributes2["index"] = "data-index";
+	return LightboxThumbnailDataAttributes2;
+})(LightboxThumbnailDataAttributes || {});
+var LightboxThumbnailStripDataAttributes = /* @__PURE__ */ ((LightboxThumbnailStripDataAttributes2) => {
+	LightboxThumbnailStripDataAttributes2["root"] = "data-ramka-thumbnail-strip";
+	LightboxThumbnailStripDataAttributes2["track"] = "data-ramka-thumbnail-strip-track";
+	LightboxThumbnailStripDataAttributes2["scrubbing"] = "data-scrubbing";
+	LightboxThumbnailStripDataAttributes2["positioned"] = "data-positioned";
+	return LightboxThumbnailStripDataAttributes2;
+})(LightboxThumbnailStripDataAttributes || {});
+var LightboxMediaDataAttributes = /* @__PURE__ */ ((LightboxMediaDataAttributes2) => {
+	LightboxMediaDataAttributes2["media"] = "data-ramka-media";
+	LightboxMediaDataAttributes2["placeholder"] = "data-placeholder";
+	LightboxMediaDataAttributes2["width"] = "data-width";
+	LightboxMediaDataAttributes2["height"] = "data-height";
+	return LightboxMediaDataAttributes2;
+})(LightboxMediaDataAttributes || {});
+var LightboxZoomDataAttributes = /* @__PURE__ */ ((LightboxZoomDataAttributes2) => {
+	LightboxZoomDataAttributes2["host"] = "data-ramka-zoom";
+	LightboxZoomDataAttributes2["zoom"] = "data-zoom";
+	LightboxZoomDataAttributes2["dragging"] = "data-dragging";
+	return LightboxZoomDataAttributes2;
+})(LightboxZoomDataAttributes || {});
+var LightboxZoomInDataAttributes = /* @__PURE__ */ ((LightboxZoomInDataAttributes2) => {
+	LightboxZoomInDataAttributes2["zoomIn"] = "data-ramka-zoom-in";
+	LightboxZoomInDataAttributes2["disabled"] = "data-disabled";
+	return LightboxZoomInDataAttributes2;
+})(LightboxZoomInDataAttributes || {});
+var LightboxZoomOutDataAttributes = /* @__PURE__ */ ((LightboxZoomOutDataAttributes2) => {
+	LightboxZoomOutDataAttributes2["zoomOut"] = "data-ramka-zoom-out";
+	LightboxZoomOutDataAttributes2["disabled"] = "data-disabled";
+	return LightboxZoomOutDataAttributes2;
+})(LightboxZoomOutDataAttributes || {});
+var LightboxDocumentDataAttributes = /* @__PURE__ */ ((LightboxDocumentDataAttributes2) => {
+	LightboxDocumentDataAttributes2["viewTransition"] = "data-ramka-view-transition";
+	LightboxDocumentDataAttributes2["crossfade"] = "data-ramka-crossfade";
+	LightboxDocumentDataAttributes2["viewTransitionPreset"] = "data-ramka-vt-preset";
+	LightboxDocumentDataAttributes2["viewTransitionIsolate"] = "data-ramka-vt-isolate";
+	return LightboxDocumentDataAttributes2;
+})(LightboxDocumentDataAttributes || {});
+export { LightboxBackdropDataAttributes, LightboxCaptionDataAttributes, LightboxCloseDataAttributes, LightboxContentDataAttributes, LightboxCounterDataAttributes, LightboxDocumentDataAttributes, LightboxItemDataAttributes, LightboxMediaDataAttributes, LightboxPortalDataAttributes, LightboxSlideDataAttributes, LightboxSlidesDataAttributes, LightboxThumbnailDataAttributes, LightboxThumbnailGroupDataAttributes, LightboxThumbnailStripDataAttributes, LightboxTriggerDataAttributes, LightboxZoomDataAttributes, LightboxZoomInDataAttributes, LightboxZoomOutDataAttributes };

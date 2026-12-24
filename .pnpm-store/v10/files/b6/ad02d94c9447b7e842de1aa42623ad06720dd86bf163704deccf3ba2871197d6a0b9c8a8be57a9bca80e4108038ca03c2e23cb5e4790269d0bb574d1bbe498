@@ -1,0 +1,34 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/scroll-trigger.js
+function resolveScrollTriggerOption(config, moment) {
+	if (!config) return null;
+	const match = (Array.isArray(config) ? config : [config]).find((option) => option.type === moment);
+	if (!match) return null;
+	return {
+		behavior: match.behavior ?? "smooth",
+		block: match.block ?? "nearest",
+		inline: match.inline ?? "nearest",
+		reveal: match.reveal
+	};
+}
+function scrollTriggerEl(el, options = {
+	behavior: "smooth",
+	block: "nearest",
+	inline: "nearest"
+}) {
+	if (!el) return;
+	el.scrollIntoView({
+		block: options.block,
+		inline: options.inline,
+		behavior: options.behavior
+	});
+}
+function resolveTriggerIndex(activeIndex, morphTo, openingIndex, hasTrigger, itemCount) {
+	if (morphTo === "origin") return openingIndex;
+	if (morphTo === "active" || hasTrigger(activeIndex)) return activeIndex;
+	for (let d = 1; activeIndex - d >= 0 || activeIndex + d < itemCount; d += 1) {
+		if (hasTrigger(activeIndex - d)) return activeIndex - d;
+		if (hasTrigger(activeIndex + d)) return activeIndex + d;
+	}
+	return activeIndex;
+}
+export { resolveScrollTriggerOption, resolveTriggerIndex, scrollTriggerEl };

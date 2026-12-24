@@ -1,0 +1,192 @@
+import { r as cached, t as copyEnv } from "./env-BGJ8IGDD.js";
+import { a as compileCode, c as valueCode, o as frontmatterCode, s as frontmatterValue } from "./adapter-DXCmGp3J.js";
+import { o as slash } from "./options-DrblnqVF.js";
+import { frontmatter } from "fumadocs-core/content/md/frontmatter";
+import { z } from "zod";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { isDynamicPath } from "fumadocs-core/source";
+import { x } from "tinyexec";
+// src/loaders/mdx/last-modified.ts
+const cache = /* @__PURE__ */ new Map();
+/**
+* The last modified time of a document from Git, for collections with the `lastModified` option.
+*
+* @returns `undefined` when the collection didn't opt in, or the date is unknown.
+*/
+async function resolveLastModified(collection, filePath) {
+	if (!collection?.lastModified) return;
+	return (await getGitTimestamps(collection.cwd, collection.dir)).get(path.resolve(collection.cwd, filePath));
+}
+function getGitTimestamps(cwd, dir) {
+	const cached = cache.get(dir);
+	if (cached) return cached;
+	const promise = (async () => {
+		const timestamps = /* @__PURE__ */ new Map();
+		const options = {
+			inheritEnv: false,
+			nodeOptions: {
+				cwd,
+				env: copyEnv()
+			}
+		};
+		const root = await x("git", ["rev-parse", "--show-toplevel"], options);
+		if (root.exitCode !== 0) return timestamps;
+		const out = await x("git", [
+			"-c",
+			"core.quotepath=off",
+			"log",
+			"--format=commit:%aI",
+			"--name-only",
+			"--",
+			dir
+		], options);
+		if (out.exitCode !== 0) return timestamps;
+		let date;
+		for (const line of out.stdout.split("\n")) if (line.startsWith("commit:")) {
+			const parsed = new Date(line.slice(7));
+			date = isNaN(parsed.getTime()) ? void 0 : parsed;
+		} else if (line.length > 0 && date) {
+			const file = path.join(root.stdout.trim(), line);
+			if (!timestamps.has(file)) timestamps.set(file, date);
+		}
+		return timestamps;
+	})();
+	cache.set(dir, promise);
+	return promise;
+}
+// src/loaders/mdx/index.ts
+const querySchema = z.looseObject({
+	only: z.literal(["frontmatter", "all"]).default("all"),
+	macro_id: z.string().optional()
+});
+const cacheEntry = z.object({
+	out: z.object({
+		code: z.string(),
+		map: z.any().optional(),
+		moduleType: z.literal(["js", "json"]).optional()
+	}),
+	hash: z.string(),
+	deps: z.object({
+		files: z.array(z.string()),
+		unresolved: z.array(z.object({
+			context: z.string(),
+			request: z.string()
+		}))
+	})
+});
+async function compile(core, { development: isDevelopment, query, filePath, importsOnly }, value, compiler) {
+	compiler.addDependency(filePath);
+	const { only, macro_id: macroId } = querySchema.parse(query);
+	let after;
+	const { experimentalBuildCache = false } = core.getConfig();
+	if (!isDevelopment && !importsOnly && experimentalBuildCache && only === "all") {
+		const cacheFile = path.join(experimentalBuildCache, generateCacheHash(`${macroId}:${filePath}`));
+		const cached = await fs.readFile(cacheFile, "utf-8").then((content) => cacheEntry.parse(JSON.parse(content))).catch(() => null);
+		if (cached && cached.hash === generateCacheHash(value)) {
+			for (const file of cached.deps.files) compiler.addDependency(file);
+			for (const { context, request } of cached.deps.unresolved) compiler.addUnresolved(context, request);
+			return cached.out;
+		}
+		after = async () => {
+			await fs.mkdir(experimentalBuildCache, { recursive: true });
+			await fs.writeFile(cacheFile, JSON.stringify({
+				out,
+				hash: generateCacheHash(value),
+				deps: compiler.toJSON()
+			}));
+		};
+	}
+	let docCollection;
+	if (core.macro && macroId !== void 0) docCollection = await core.macro.resolve(macroId, compiler);
+	const matter = frontmatter(value);
+	const source = "\n".repeat(countLines(matter.matter)) + matter.content;
+	const code = await frontmatterCode(core, docCollection, {
+		filePath,
+		source,
+		isDevelopment
+	});
+	const members = code && (docCollection && isDynamicPath(slash(path.relative(docCollection.dir, filePath))) ? `_frontmatterCode: ${code.fn}` : `...(${code.fn})()`);
+	const yaml = matter.data;
+	const lastModified = await resolveLastModified(docCollection, filePath);
+	const lastModifiedExport = lastModified ? `\nexport const lastModified = ${valueCode(lastModified)};` : "";
+	if (only === "frontmatter") {
+		const head = `export const frontmatter = ${frontmatterValue(yaml, members)};${lastModifiedExport}`;
+		return { code: code ? compileCode(code.imports + head, "tsx") : head };
+	}
+	const { buildMDX } = await import("./adapter-DXCmGp3J.js").then((n) => n.l);
+	const compiled = await buildMDX(core, docCollection, {
+		isDevelopment,
+		source: code ? code.content : source,
+		filePath,
+		frontmatter: yaml,
+		frontmatterCode: members,
+		importsOnly,
+		_compiler: compiler
+	});
+	const out = {
+		code: compiled.code + lastModifiedExport,
+		moduleType: "js",
+		map: compiled.map
+	};
+	await after?.().catch(() => {});
+	return out;
+}
+function createMdxLoader({ getCore }) {
+	return { async load({ compiler, getSource, ...file }) {
+		const core = await getCore(compiler);
+		const { cache } = core;
+		const value = await getSource();
+		const key = `mdx:${file.filePath}:${JSON.stringify(file.query)}:${file.development}:${file.importsOnly}`;
+		let compiled = cache.get(key);
+		if (compiled?.value !== value) {
+			compiled = {
+				value,
+				load: cached(true, (deps) => compile(core, file, value, deps))
+			};
+			cache.set(key, compiled);
+		}
+		return compiled.load(compiler);
+	} };
+}
+function generateCacheHash(input) {
+	return createHash("md5").update(input).digest("hex");
+}
+function countLines(s) {
+	let num = 0;
+	for (const c of s) if (c === "\n") num++;
+	return num;
+}
+// src/config/load-from-file.ts
+/** the exports of the config file, `undefined` when it doesn't exist */
+async function readConfigFile(core, options) {
+	if (await fs.access(core.configPath).then(() => true, () => false)) return core.evaluate(core.configPath, options);
+}
+/** the config in the exports of a config file, its default export */
+function buildConfig(exports) {
+	return exports.default ?? {};
+}
+async function loadConfig(core, options) {
+	return buildConfig(await readConfigFile(core, options) ?? {});
+}
+// src/loaders/config.ts
+function createStandaloneConfigLoader({ core, mode }) {
+	const init = cached(mode === "dev", (deps) => {
+		deps.addDependency(core.configPath);
+		return core.init({ config: loadConfig(core, { compiler: deps }) });
+	});
+	return { async getCore(compiler) {
+		await init(compiler);
+		return core;
+	} };
+}
+/**
+* create config loader from initialized core
+*/
+function createIntegratedConfigLoader(core) {
+	return { async getCore() {
+		return core;
+	} };
+}
+export { readConfigFile as a, loadConfig as i, createStandaloneConfigLoader as n, createMdxLoader as o, buildConfig as r, createIntegratedConfigLoader as t };

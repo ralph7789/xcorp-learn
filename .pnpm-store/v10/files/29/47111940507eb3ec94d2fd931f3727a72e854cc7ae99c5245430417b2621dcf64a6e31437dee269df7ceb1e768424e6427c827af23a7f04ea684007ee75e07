@@ -1,0 +1,15 @@
+import { BundledLanguage, BundledTheme, CodeOptionsMeta, CodeOptionsThemes, CodeToHastOptionsCommon, HighlighterCore } from "shiki";
+import { s as Highlighter } from "../highlights-Dhe4uSXm.js";
+import { n as DistributiveOmit, t as Awaitable } from "../types-Dvkw0Kd0.js";
+export type ShikiHighlighterOptions = DistributiveOmit<CodeToHastOptionsCommon<BundledLanguage> & CodeOptionsMeta & CodeOptionsThemes<BundledTheme> & {
+  fallbackLanguage?: BundledLanguage | (string & {});
+}, 'lang'>;
+export interface ShikiHighlighter extends Required<Highlighter> {
+  /** Create a highlighter with `options` in place of its own, like other transformers. */
+  override: (options: Partial<ShikiHighlighterOptions>) => ShikiHighlighter;
+}
+/**
+ * Use Shiki as a highlighter, `options` apply to every code block. A function creates the Shiki instance in
+ * `loadLanguage()`, which loads the bundled languages and themes it needs.
+ */
+export declare function createShikiHighlighter(shiki: HighlighterCore | (() => Awaitable<HighlighterCore>), shikiOptions: ShikiHighlighterOptions): ShikiHighlighter;

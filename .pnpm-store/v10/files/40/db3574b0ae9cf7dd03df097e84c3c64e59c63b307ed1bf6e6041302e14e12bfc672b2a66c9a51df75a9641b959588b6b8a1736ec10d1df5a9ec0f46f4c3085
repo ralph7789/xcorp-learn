@@ -1,0 +1,178 @@
+import module from "node:module";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { n as NodeModulesRegex } from "./options-DrblnqVF.js";
+import { t as copyEnv } from "./env-BGJ8IGDD.js";
+// src/next/evaluate.ts
+/** the options a Next.js config sets, Turbopack only passes defined values to loaders */
+function getEvaluatorOptions({ typescript, experimental }) {
+	const options = {};
+	if (typescript?.tsconfigPath !== void 0) options.tsconfigPath = typescript.tsconfigPath;
+	if (experimental?.useTypeScriptCli !== void 0) options.useTypeScriptCli = experimental.useTypeScriptCli;
+	return options;
+}
+const require = module.createRequire(import.meta.url);
+const QueryKey = "fumadocs-eval";
+const evaluations = /* @__PURE__ */ new Map();
+/** of the packages that ran, a manifest stands for its package like in the snapshots of webpack: an upgrade changes it */
+const manifests = /* @__PURE__ */ new Set();
+/** a request by the name of a package: not a path, a URL or an entry of `imports` */
+const PackageRequest = /^[@\w][^:\\]*$/;
+let registered = false;
+/**
+* Compile with the SWC of Next.js and the aliases of its tsconfig like `next/jest`, then run the modules on Node.js:
+* Turbopack cannot run code for its loaders.
+*/
+function createNextEvaluator(root, options) {
+	let compiler;
+	return async (entry, evaluateOptions) => {
+		const compile = await (compiler ??= createCompiler(root, options));
+		if (!registered) {
+			registered = true;
+			module.registerHooks({
+				resolve,
+				load
+			});
+		}
+		const id = randomUUID();
+		evaluations.set(id, {
+			...evaluateOptions,
+			compile
+		});
+		for (const manifest of manifests) evaluateOptions?.compiler?.addDependency(manifest);
+		return import(
+			/* turbopackIgnore: true */
+			withId(pathToFileURL(entry).href, id)
+);
+	};
+}
+async function createCompiler(root, { tsconfigPath, useTypeScriptCli }) {
+	const swc = require("next/dist/build/swc");
+	const { default: loadJsConfig } = require("next/dist/build/load-jsconfig");
+	const { defaultConfig } = require("next/dist/server/config-shared");
+	const env = process.env;
+	process.env = copyEnv();
+	const loading = loadJsConfig(root, {
+		typescript: { tsconfigPath: tsconfigPath ?? defaultConfig.typescript?.tsconfigPath },
+		experimental: { useTypeScriptCli: useTypeScriptCli ?? defaultConfig.experimental?.useTypeScriptCli }
+	});
+	process.env = env;
+	const [, { jsConfig, resolvedBaseUrl }] = await Promise.all([swc.loadBindings(), loading]);
+	const paths = jsConfig?.compilerOptions.paths;
+	const aliases = resolvedBaseUrl && paths ? {
+		baseUrl: resolvedBaseUrl.baseUrl,
+		paths
+	} : {};
+	return (code, file) => swc.transformSync(code, {
+		filename: file,
+		jsc: {
+			parser: /\.[cm]?tsx?$/.test(file) ? {
+				syntax: "typescript",
+				tsx: file.endsWith("x")
+			} : {
+				syntax: "ecmascript",
+				jsx: true
+			},
+			transform: { react: { runtime: "automatic" } },
+			target: "esnext",
+			...aliases
+		},
+		module: { type: "es6" },
+		isModule: true
+	}).code;
+}
+function withId(url, id) {
+	const out = new URL(url);
+	out.searchParams.set(QueryKey, id);
+	return out.href;
+}
+/** the id of the evaluation that `url` belongs to */
+function idOf(url) {
+	if (!url?.startsWith("file:")) return;
+	const id = new URL(url).searchParams.get(QueryKey);
+	if (id && evaluations.has(id)) return id;
+}
+/** Node.js runs a package once, for every evaluation that imports it or a package that does: they all depend on it */
+function addPackage(specifier, parentURL, url) {
+	const manifest = module.findPackageJSON(PackageRequest.test(specifier) ? specifier : url, parentURL);
+	if (!manifest || manifests.has(manifest)) return;
+	manifests.add(manifest);
+	for (const { compiler } of evaluations.values()) compiler?.addDependency(manifest);
+}
+const resolve = (specifier, context, nextResolve) => {
+	if (idOf(specifier)) return {
+		url: specifier,
+		shortCircuit: true
+	};
+	const id = idOf(context.parentURL);
+	if (!id) {
+		const out = nextResolve(specifier, context);
+		if (!specifier.startsWith(".") && NodeModulesRegex.test(out.url)) addPackage(specifier, context.parentURL, out.url);
+		return out;
+	}
+	const { compiler } = evaluations.get(id);
+	const parent = fileURLToPath(context.parentURL);
+	let url;
+	try {
+		url = specifier.startsWith(".") || path.isAbsolute(specifier) ? pathToFileURL(resolveFile(specifier, parent)).href : nextResolve(specifier, context).url;
+	} catch (error) {
+		compiler?.addUnresolved?.(path.dirname(parent), specifier);
+		throw error;
+	}
+	if (url.startsWith("file:")) {
+		if (NodeModulesRegex.test(url)) addPackage(specifier, context.parentURL, url);
+		else if (url.endsWith(".cjs")) compiler?.addDependency(fileURLToPath(url));
+		else url = withId(url, id);
+	}
+	return {
+		url,
+		shortCircuit: true
+	};
+};
+const load = (url, context, nextLoad) => {
+	const id = idOf(url);
+	if (!id) return nextLoad(url, context);
+	const evaluation = evaluations.get(id);
+	const file = fileURLToPath(url);
+	evaluation.compiler?.addDependency(file);
+	let code = readFileSync(file, "utf-8");
+	if (file.endsWith(".json")) code = `export default ${code}`;
+	else code = evaluation.compile(evaluation.transform?.(code, file) ?? code, file);
+	return {
+		format: "module",
+		source: code,
+		shortCircuit: true
+	};
+};
+/**
+* Resolve a path like Node.js `require()` with TypeScript files, which find `./file` without its extension. Like
+* TypeScript, `./file.js` can import `file.ts` when there's no `file.js`.
+*/
+function resolveFile(specifier, parent) {
+	const extensions = require.extensions;
+	const added = [];
+	for (const ext of [
+		".ts",
+		".tsx",
+		".mts",
+		".cts",
+		".jsx"
+	]) {
+		if (ext in extensions) continue;
+		extensions[ext] = extensions[".js"];
+		added.push(ext);
+	}
+	const { resolve } = module.createRequire(parent);
+	try {
+		return resolve(specifier);
+	} catch (error) {
+		const name = specifier.replace(/\.[cm]?jsx?$/, "");
+		if (name === specifier) throw error;
+		return resolve(name);
+	} finally {
+		for (const ext of added) delete extensions[ext];
+	}
+}
+export { getEvaluatorOptions as n, createNextEvaluator as t };

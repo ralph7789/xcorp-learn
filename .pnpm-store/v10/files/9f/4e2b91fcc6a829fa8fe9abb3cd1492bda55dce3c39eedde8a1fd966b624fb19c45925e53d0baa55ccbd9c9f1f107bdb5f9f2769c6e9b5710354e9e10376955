@@ -1,0 +1,16 @@
+import { PluggableList } from "unified";
+import { Compatible } from "vfile";
+import { c as TOCItemType } from "../toc-BuHOTlzj.js";
+/**
+ * Get Table of Contents from markdown/mdx document (using remark)
+ *
+ * @param content - Markdown content or file
+ */
+export declare function getTableOfContents(content: Compatible): TOCItemType[];
+/**
+ * Get Table of Contents from markdown/mdx document (using remark)
+ *
+ * @param content - Markdown content or file
+ * @param remarkPlugins - remark plugins to be applied first
+ */
+export declare function getTableOfContents(content: Compatible, remarkPlugins: PluggableList): Promise<TOCItemType[]>;
