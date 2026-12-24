@@ -1,0 +1,90 @@
+import type { InternalDocumentID } from '../components/internal-document-id-store.js';
+import type { SimilarVector, VectorFindOptions, VectorIndexLike } from '../types.js';
+import { type VectorBinarySnapshot, type VectorQuantizer, type VectorQuantizerFactory, type VectorSnapshotJSON } from './vector-quantization.js';
+export declare const QUANTIZED_VECTOR_INDEX_FORMAT = "zbsearch-quantized-vector-index@1";
+export interface QuantizedIvfConfig {
+    nlist: number;
+    nprobe: number;
+    trainMin: number;
+}
+export interface QuantizedVectorIndexOptions {
+    dim: number;
+    quantizer: VectorQuantizer;
+    rescorer?: VectorQuantizer;
+    oversample?: number;
+    rescoreMargin?: number;
+    ivf?: QuantizedIvfConfig;
+}
+export interface QuantizedVectorIndexJSON extends VectorSnapshotJSON {
+    kind: 'flat' | 'ivf';
+    format: typeof QUANTIZED_VECTOR_INDEX_FORMAT;
+}
+/**
+ * A vector index that stores quantized codes in one contiguous buffer, optionally partitioned with IVF.
+ *
+ * Until the quantizer is trained (and, with IVF, until the centroids are trained) vectors are kept as float32 and
+ * searched exactly. Once enough vectors have been collected, the quantizer is fitted, the centroids trained, and
+ * every buffered vector encoded.
+ */
+export declare class QuantizedVectorIndex implements VectorIndexLike {
+    readonly size: number;
+    readonly oversample: number;
+    readonly rescoreMargin: number;
+    readonly ivf: QuantizedIvfConfig | undefined;
+    private quantizer;
+    private lanes;
+    private capacity;
+    private used;
+    private freeSlots;
+    private slotIds;
+    private slotClusters;
+    private idToSlot;
+    private pending;
+    private centroids;
+    private lists;
+    private ivfTrained;
+    constructor(options: QuantizedVectorIndexOptions);
+    get quantization(): string;
+    get rescore(): string;
+    /** Number of vectors stored, encoded or still waiting for training. */
+    get count(): number;
+    /** True once vectors are encoded (the quantizer is trained and, with IVF, centroids are trained). */
+    get ready(): boolean;
+    /** Bytes held by encoded vectors, rescoring copies and vectors waiting for training (excludes the id map). */
+    get byteLength(): number;
+    getQuantizer(): VectorQuantizer;
+    private createLane;
+    private ensureCapacity;
+    /** Releases the spare capacity kept for future inserts, e.g. after a bulk load. */
+    shrinkToFit(): void;
+    private resize;
+    private allocateSlot;
+    private encodeInto;
+    add(internalDocumentId: InternalDocumentID, value: number[] | Float32Array): void;
+    remove(internalDocumentId: InternalDocumentID): void;
+    private trainingThreshold;
+    private maybeTrain;
+    /** Fits the quantizer and the IVF centroids on the buffered vectors, then encodes them. */
+    train(): void;
+    /**
+     * Re-trains the quantizer and re-encodes every vector. Vectors are taken from `sample` for training when given,
+     * otherwise from the rescoring copy (when kept) or from the decoded codes.
+     */
+    refit(sample?: Iterable<Float32Array | number[]>): void;
+    /**
+     * The normalized vector stored for a document, at the best precision available: the buffered float32 vector
+     * before training, else the rescoring copy when one is kept, else the decoded code. Returns `undefined` for
+     * unknown ids or quantizers that cannot decode. Used to rebuild vectors for `includeVectors`.
+     */
+    getVector(internalDocumentId: InternalDocumentID): Float32Array | undefined;
+    /** Returns every stored vector at the best precision available. */
+    private collectVectors;
+    private resetStorage;
+    find(vector: number[] | Float32Array, similarity: number, whereFiltersIDs: Set<InternalDocumentID> | undefined, options?: VectorFindOptions): SimilarVector[];
+    private forEachCandidate;
+    toBinarySnapshot(): VectorBinarySnapshot;
+    static fromBinarySnapshot(snapshot: VectorBinarySnapshot, factories?: Record<string, VectorQuantizerFactory | undefined>): QuantizedVectorIndex;
+    toJSON(): QuantizedVectorIndexJSON;
+    static fromJSON(json: unknown, factories?: Record<string, VectorQuantizerFactory | undefined>): QuantizedVectorIndex;
+}
+export declare function isQuantizedVectorIndexPayload(payload: unknown): boolean;

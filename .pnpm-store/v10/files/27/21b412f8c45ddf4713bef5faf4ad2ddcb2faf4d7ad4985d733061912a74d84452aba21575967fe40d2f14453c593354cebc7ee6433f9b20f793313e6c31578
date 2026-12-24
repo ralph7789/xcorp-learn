@@ -1,0 +1,106 @@
+import { InternalDocumentID } from '../components/internal-document-id-store.js';
+export declare const FROZEN_BLOCK_SIZE = 128;
+/** The postings of the term are not in ascending document id order: the ids are zig-zag deltas. */
+export declare const F_UNSORTED = 1;
+/** The term frequencies are not all integers in [0, 2^32): they are stored as float64. */
+export declare const F_FLOAT_TFS = 2;
+/** Some field lengths are not finite non-negative numbers: the block bounds cannot be trusted. */
+export declare const F_NO_BOUNDS = 4;
+export interface FrozenSegment {
+    /** The terms of the segment, sorted. */
+    terms: string[];
+    /** Number of postings of each term (including the tombstoned ones). */
+    df: Uint32Array;
+    /** Byte offset of the postings of each term in `data`, plus the end of the last one. */
+    offsets: Uint32Array;
+    /** The encoded postings of every term. */
+    data: Uint8Array;
+    /** Bitset of the documents of the segment. */
+    docs: Uint32Array;
+    /** Number of documents of the segment (including the tombstoned ones). */
+    docCount: number;
+    /** Bitset of the documents removed since the segment was built, allocated on the first removal. */
+    tombstones: Uint32Array | undefined;
+    /** Number of documents in `tombstones`. */
+    deleted: number;
+    /** Number of tombstoned postings per term, computed on demand while `deleted` has not changed. */
+    deadCounts?: Map<number, number>;
+    deadCountsDeleted?: number;
+}
+export type SerializedFrozenSegment = {
+    terms: string[];
+    df: string;
+    offsets: string;
+    data: string;
+    docs: string;
+    docCount: number;
+    tombstones: string | null;
+    deleted: number;
+};
+export declare function hasBit(bits: Uint32Array | undefined, id: number): boolean;
+/** Whether the segment holds a live (not tombstoned) copy of document `id`. */
+export declare function isLiveDocument(segment: FrozenSegment, id: InternalDocumentID): boolean;
+/** Marks the copy of document `id` in the segment as removed. Returns false if the segment had no live copy. */
+export declare function tombstoneDocument(segment: FrozenSegment, id: InternalDocumentID): boolean;
+/** Calls `fn` with the id of every live document of the segment, in ascending order. */
+export declare function forEachLiveDocument(segment: FrozenSegment, fn: (id: InternalDocumentID) => void): void;
+/** Builds a segment from terms added in sorted order. */
+export declare class FrozenSegmentBuilder {
+    private readonly fieldLengths;
+    private readonly terms;
+    private df;
+    private offsets;
+    private readonly out;
+    private readonly block;
+    private readonly docIds;
+    private maxId;
+    constructor(fieldLengths: Record<number, number | undefined>);
+    /** Adds `term` with the `count` postings `ids[0..count)` and their term frequencies. */
+    addTerm(term: string, ids: ArrayLike<number>, tfs: ArrayLike<number>, count: number): void;
+    /** Adds a document of the segment (one that has the property, whether or not it has any term). */
+    addDocument(id: InternalDocumentID): void;
+    finish(): FrozenSegment;
+}
+/** Number of blocks of a term with `df` postings. */
+export declare function blockCount(df: number): number;
+/**
+ * Decodes the postings of term `ordinal` into `ids` / `tfs` from position `at`, skipping the tombstoned documents
+ * unless `includeDead`. Returns the number of postings written.
+ */
+export declare function decodePostings(segment: FrozenSegment, ordinal: number, ids: Uint32Array | number[], tfs: Float64Array | undefined, at?: number, includeDead?: boolean): number;
+/** The number of live postings of term `ordinal`. */
+export declare function liveDocumentFrequency(segment: FrozenSegment, ordinal: number): number;
+/** Live postings of term `ordinal`, as new arrays. */
+export declare function getPostings(segment: FrozenSegment, ordinal: number): {
+    ids: Uint32Array;
+    tfs: Float64Array;
+};
+/** Ordinal of `term`, or -1. */
+export declare function termOrdinal(segment: FrozenSegment, term: string): number;
+/**
+ * Ordinals of the terms that the radix tree's `find({ term, exact, tolerance })` returns for the same set of words:
+ * `term` itself when `exact`; the words within `tolerance` edits of `term`, plus every word that starts with `term`,
+ * when `tolerance` is set; every word that starts with `term` otherwise.
+ */
+export declare function findOrdinals(segment: FrozenSegment, term: string, exact: boolean, tolerance: number): number[];
+/** The mutable part of a property, merged after the segments. */
+export interface MutablePostings {
+    /** Term -> document ids, in posting order. */
+    postings: Map<string, ArrayLike<number>>;
+    /** Term frequency of `term` in document `id`. */
+    tf(id: InternalDocumentID, term: string): number;
+    /** Documents that have the property. */
+    documents: Iterable<InternalDocumentID>;
+}
+/**
+ * Builds one segment with the live postings of `segments` (in order) followed by those of `mutable`. Documents
+ * keep the posting order they had: a document that is both tombstoned in a segment and present later (it was
+ * updated) moves to its later position, as it would in the mutable index.
+ */
+export declare function mergeSegments(segments: FrozenSegment[], mutable: MutablePostings | undefined, fieldLengths: Record<number, number | undefined>): FrozenSegment;
+export declare function bytesToBase64(bytes: Uint8Array): string;
+export declare function base64ToBytes(text: string): Uint8Array;
+export declare function serializeFrozenSegment(segment: FrozenSegment): SerializedFrozenSegment;
+export declare function deserializeFrozenSegment(raw: SerializedFrozenSegment): FrozenSegment;
+/** Checks the consistency of the arrays of a segment read from a snapshot. */
+export declare function validateFrozenSegment(segment: FrozenSegment): FrozenSegment;

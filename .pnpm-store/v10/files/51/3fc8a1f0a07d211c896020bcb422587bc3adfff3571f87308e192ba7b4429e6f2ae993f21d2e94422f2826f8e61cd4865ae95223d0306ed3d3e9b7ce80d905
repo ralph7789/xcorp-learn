@@ -1,0 +1,189 @@
+/**
+ * Vector quantization primitives shared by the flat and IVF vector indexes.
+ *
+ * A quantizer turns a normalized float32 vector into a fixed number of bytes ("code") and scores a prepared query
+ * against a code. Codes live in one contiguous buffer per index (see `CodeBuffer`), so a quantized index costs
+ * `codeSize` bytes per vector plus a small id map, instead of one Float32Array object per vector.
+ *
+ * Built-in quantizers:
+ * - `float32`: full precision, 4 bytes per dimension. Used for rescoring.
+ * - `int8`: per-vector affine quantization (scale + offset), 1 byte per dimension plus 8 bytes.
+ * - `binary`: one sign bit per dimension packed in 32-bit words, scored with Hamming distance.
+ *
+ * Plugins can provide their own quantizer (for example product quantization) by implementing
+ * `VectorQuantizerFactory`.
+ */
+export type SnapshotTypedArray = Float32Array | Float64Array | Int8Array | Uint8Array | Int32Array | Uint32Array;
+/**
+ * The binary snapshot contract shared by every vector index and quantizer: a small JSON-serializable `meta` object
+ * and a set of named typed arrays holding the bulk data. Typed arrays are stored in platform byte order (little
+ * endian on every engine zbsearch supports).
+ */
+export interface VectorBinarySnapshot {
+    meta: Record<string, unknown>;
+    arrays: Record<string, SnapshotTypedArray>;
+}
+/**
+ * Views over the single ArrayBuffer that holds the encoded vectors of an index. Every code starts at a byte offset
+ * that is a multiple of 4, so quantizers can read and write 32-bit words and floats at `offset >> 2`.
+ */
+export interface CodeBuffer {
+    readonly u8: Uint8Array;
+    readonly i8: Int8Array;
+    readonly u32: Uint32Array;
+    readonly f32: Float32Array;
+}
+/**
+ * A vector quantizer for one vector property. Every vector passed to it has already been L2 normalized by the index,
+ * so `score` should estimate the cosine similarity (a dot product) between the query and the encoded vector.
+ */
+export interface VectorQuantizer<PreparedQuery = unknown> {
+    /** Identifier used to find the factory that restores this quantizer from a snapshot. */
+    readonly kind: string;
+    /** Number of dimensions of the vectors. */
+    readonly dim: number;
+    /** Bytes used by one encoded vector. The index pads it to a multiple of 4. Must not change after creation. */
+    readonly codeSize: number;
+    /** False while the quantizer still needs `fit()`. The index keeps raw vectors until then. */
+    readonly ready: boolean;
+    /** Number of vectors to collect before calling `fit()`. Only read when `ready` is false. */
+    readonly trainingSize?: number;
+    /** Train the quantizer. Called once with at least `trainingSize` vectors (or when the user asks for a refit). */
+    fit?(vectors: Float32Array[]): void;
+    /** Encode `vector` into `codes` starting at byte `offset`, writing exactly `codeSize` bytes. */
+    encode(vector: Float32Array, codes: CodeBuffer, offset: number): void;
+    /** Precompute whatever `score` needs for a normalized query (lookup tables, packed bits, sums...). */
+    prepareQuery(query: Float32Array): PreparedQuery;
+    /** Estimated cosine similarity between the prepared query and the code at byte `offset`. */
+    score(query: PreparedQuery, codes: CodeBuffer, offset: number): number;
+    /** Approximate reconstruction of the code at `offset` into `out`. Used to re-encode after a refit. */
+    decode?(codes: CodeBuffer, offset: number, out: Float32Array): void;
+    /** Serialize the trained state (codebooks, parameters). Codes themselves are stored by the index. */
+    toSnapshot(): VectorBinarySnapshot;
+}
+export interface VectorQuantizerFactory {
+    readonly kind: string;
+    create(dim: number): VectorQuantizer;
+    fromSnapshot(snapshot: VectorBinarySnapshot): VectorQuantizer;
+}
+export type BuiltinQuantization = 'none' | 'int8' | 'binary';
+export type QuantizationOption = BuiltinQuantization | VectorQuantizerFactory;
+export type RescoreOption = 'none' | 'int8' | 'float32';
+export interface QuantizationOptions {
+    /** How vectors are stored. Defaults to `'none'` (float32). */
+    quantization?: QuantizationOption;
+    /**
+     * Keep a second, more precise copy of each vector to rescore the best candidates found with the quantized codes.
+     * Defaults to `'none'`.
+     */
+    rescore?: RescoreOption;
+    /**
+     * With `rescore`, how many candidates per requested result are rescored (`limit * oversample`). Defaults to 10.
+     */
+    oversample?: number;
+    /**
+     * With `rescore`, when the caller gives no result limit, candidates whose quantized score is at least
+     * `similarity - rescoreMargin` are rescored. Defaults to 0.15.
+     */
+    rescoreMargin?: number;
+}
+export declare function createCodeBuffer(byteLength: number): CodeBuffer;
+export declare function codeStride(quantizer: VectorQuantizer): number;
+export declare class Float32Quantizer implements VectorQuantizer<Float32Array> {
+    readonly dim: number;
+    readonly kind = "float32";
+    readonly ready = true;
+    readonly codeSize: number;
+    constructor(dim: number);
+    encode(vector: Float32Array, codes: CodeBuffer, offset: number): void;
+    prepareQuery(query: Float32Array): Float32Array;
+    score(query: Float32Array, codes: CodeBuffer, offset: number): number;
+    decode(codes: CodeBuffer, offset: number, out: Float32Array): void;
+    toSnapshot(): VectorBinarySnapshot;
+}
+/**
+ * Per-vector affine int8 quantization: `x[i] ≈ scale * q[i] + offset` with `q[i]` in [-128, 127].
+ *
+ * Per-vector parameters (rather than per-dimension ones) need no training and stay correct when the data drifts,
+ * which suits an index that accepts inserts at any time. For L2 normalized embeddings the per-vector range is
+ * narrow, so the step is about 1/255 of it and the dot-product error is far below typical similarity gaps.
+ *
+ * The query stays in float32 (asymmetric scoring): `q · x ≈ scale * Σ q[i] * code[i] + offset * Σ q[i]`.
+ */
+export declare class Int8Quantizer implements VectorQuantizer<{
+    vector: Float32Array;
+    sum: number;
+}> {
+    readonly dim: number;
+    readonly kind = "int8";
+    readonly ready = true;
+    readonly codeSize: number;
+    private readonly paramsOffset;
+    constructor(dim: number);
+    encode(vector: Float32Array, codes: CodeBuffer, offset: number): void;
+    prepareQuery(query: Float32Array): {
+        vector: Float32Array;
+        sum: number;
+    };
+    score(query: {
+        vector: Float32Array;
+        sum: number;
+    }, codes: CodeBuffer, offset: number): number;
+    decode(codes: CodeBuffer, offset: number, out: Float32Array): void;
+    toSnapshot(): VectorBinarySnapshot;
+}
+/**
+ * Sign-bit quantization: bit `i` is set when `x[i] > 0`, packed in 32-bit words (32x smaller than float32).
+ *
+ * The score is the angle estimate of random-hyperplane hashing, `cos(π · hamming / dim)`, so it is monotonic in
+ * the Hamming distance and roughly on the cosine scale used by `similarity`. Use `rescore: 'int8' | 'float32'` to
+ * rescore the best Hamming candidates exactly.
+ */
+export declare class BinaryQuantizer implements VectorQuantizer<Uint32Array> {
+    readonly dim: number;
+    readonly kind = "binary";
+    readonly ready = true;
+    readonly codeSize: number;
+    private readonly words;
+    constructor(dim: number);
+    private pack;
+    encode(vector: Float32Array, codes: CodeBuffer, offset: number): void;
+    prepareQuery(query: Float32Array): Uint32Array;
+    hamming(query: Uint32Array, codes: CodeBuffer, offset: number): number;
+    score(query: Uint32Array, codes: CodeBuffer, offset: number): number;
+    decode(codes: CodeBuffer, offset: number, out: Float32Array): void;
+    toSnapshot(): VectorBinarySnapshot;
+}
+export declare const float32Quantizer: VectorQuantizerFactory;
+export declare const int8Quantizer: VectorQuantizerFactory;
+export declare const binaryQuantizer: VectorQuantizerFactory;
+export declare const builtinQuantizers: Record<string, VectorQuantizerFactory>;
+/** Resolves the `quantization` option. Returns `undefined` for `'none'`. */
+export declare function resolveQuantizer(option: QuantizationOption | undefined): VectorQuantizerFactory | undefined;
+export declare function resolveRescore(option: RescoreOption | undefined): VectorQuantizerFactory | undefined;
+/** Base64 without depending on `Buffer` or `btoa`, so it runs in browsers, Node, Deno and Gecko. */
+export declare function bytesToBase64(bytes: Uint8Array): string;
+export declare function base64ToBytes(text: string): Uint8Array;
+declare const TYPED_ARRAYS: {
+    readonly Float32Array: Float32ArrayConstructor;
+    readonly Float64Array: Float64ArrayConstructor;
+    readonly Int8Array: Int8ArrayConstructor;
+    readonly Uint8Array: Uint8ArrayConstructor;
+    readonly Int32Array: Int32ArrayConstructor;
+    readonly Uint32Array: Uint32ArrayConstructor;
+};
+type TypedArrayName = keyof typeof TYPED_ARRAYS;
+export interface EncodedTypedArray {
+    type: TypedArrayName;
+    base64: string;
+}
+export interface VectorSnapshotJSON {
+    meta: Record<string, unknown>;
+    arrays: Record<string, EncodedTypedArray>;
+}
+export declare function snapshotToJSON(snapshot: VectorBinarySnapshot): VectorSnapshotJSON;
+export declare function snapshotFromJSON(json: VectorSnapshotJSON): VectorBinarySnapshot;
+/** Prefixes the arrays of a nested snapshot, e.g. a quantizer inside an index snapshot. */
+export declare function prefixArrays(prefix: string, arrays: Record<string, SnapshotTypedArray>): Record<string, SnapshotTypedArray>;
+export declare function unprefixArrays(prefix: string, arrays: Record<string, SnapshotTypedArray>): Record<string, SnapshotTypedArray>;
+export {};

@@ -1,0 +1,21 @@
+import { ImageProps } from "fumadocs-core/framework";
+import { ComponentProps, ReactNode } from "react";
+export type ImageZoomProps = ImageProps & {
+  /**
+   * Image props when zoom in
+   */
+  zoomInProps?: ComponentProps<'img'>;
+  /**
+   * Caption in the viewer
+   *
+   * @defaultValue `title`
+   */
+  caption?: ReactNode;
+};
+export declare function ImageZoom(props: ImageZoomProps): import("react").JSX.Element;
+/**
+ * Browse the zoomable images inside in one viewer
+ */
+export declare function Lightbox({ children }: {
+  children: ReactNode;
+}): import("react").JSX.Element;

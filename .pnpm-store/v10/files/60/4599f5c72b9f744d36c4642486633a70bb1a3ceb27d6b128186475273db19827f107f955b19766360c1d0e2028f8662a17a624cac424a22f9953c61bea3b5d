@@ -1,0 +1,154 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.VectorIndex = exports.dotProduct = exports.normalizeVector = exports.getMagnitude = exports.DEFAULT_SIMILARITY = void 0;
+exports.flat = flat;
+exports.quantizerFactories = quantizerFactories;
+exports.findSimilarVectors = findSimilarVectors;
+const vector_math_js_1 = require("./vector-math.js");
+const vector_quantized_js_1 = require("./vector-quantized.js");
+const vector_quantization_js_1 = require("./vector-quantization.js");
+exports.DEFAULT_SIMILARITY = 0.8;
+var vector_math_js_2 = require("./vector-math.js");
+Object.defineProperty(exports, "getMagnitude", { enumerable: true, get: function () { return vector_math_js_2.getMagnitude; } });
+Object.defineProperty(exports, "normalizeVector", { enumerable: true, get: function () { return vector_math_js_2.normalizeVector; } });
+Object.defineProperty(exports, "dotProduct", { enumerable: true, get: function () { return vector_math_js_2.dotProduct; } });
+class VectorIndex {
+    size;
+    vectors = new Map();
+    constructor(size) {
+        this.size = size;
+    }
+    add(internalDocumentId, value) {
+        const stored = new Float32Array(value);
+        (0, vector_math_js_1.normalizeVector)(stored, this.size);
+        this.vectors.set(internalDocumentId, [1, stored]);
+    }
+    remove(internalDocumentId) {
+        this.vectors.delete(internalDocumentId);
+    }
+    // The normalized copy of the vector, as the index searches on it
+    getVector(internalDocumentId) {
+        return this.vectors.get(internalDocumentId)?.[1];
+    }
+    find(vector, similarity, whereFiltersIDs) {
+        const queryVector = new Float32Array(vector);
+        if ((0, vector_math_js_1.normalizeVector)(queryVector, this.size) === 0) {
+            return [];
+        }
+        return findSimilarVectors(queryVector, whereFiltersIDs, this.vectors, this.size, similarity);
+    }
+    toJSON() {
+        const vectors = [];
+        for (const [id, [magnitude, vector]] of this.vectors) {
+            vectors.push([id, [magnitude, Array.from(vector)]]);
+        }
+        return {
+            kind: 'flat',
+            size: this.size,
+            vectors
+        };
+    }
+    toBinarySnapshot() {
+        const ids = new Uint32Array(this.vectors.size);
+        const vectors = new Float32Array(this.vectors.size * this.size);
+        let i = 0;
+        for (const [id, [, vector]] of this.vectors) {
+            ids[i] = id;
+            vectors.set(vector, i * this.size);
+            i++;
+        }
+        return { meta: { kind: 'flat', size: this.size, count: ids.length }, arrays: { ids, vectors } };
+    }
+    static fromBinarySnapshot(snapshot) {
+        if ((0, vector_quantized_js_1.isQuantizedVectorIndexPayload)(snapshot)) {
+            return vector_quantized_js_1.QuantizedVectorIndex.fromBinarySnapshot(snapshot);
+        }
+        const size = Number(snapshot.meta.size);
+        const ids = snapshot.arrays.ids;
+        const vectors = snapshot.arrays.vectors;
+        const index = new VectorIndex(size);
+        for (let i = 0; i < ids.length; i++) {
+            index.vectors.set(ids[i], [1, vectors.slice(i * size, (i + 1) * size)]);
+        }
+        return index;
+    }
+    static fromJSON(json) {
+        if ((0, vector_quantized_js_1.isQuantizedVectorIndexPayload)(json)) {
+            // Built-in quantizers (int8, binary) can be restored without any indexes configuration.
+            return vector_quantized_js_1.QuantizedVectorIndex.fromJSON(json);
+        }
+        const raw = json;
+        const index = new VectorIndex(raw.size);
+        for (const [id, [, vector]] of raw.vectors) {
+            const stored = new Float32Array(vector);
+            (0, vector_math_js_1.normalizeVector)(stored, raw.size);
+            index.vectors.set(id, [1, stored]);
+        }
+        return index;
+    }
+}
+exports.VectorIndex = VectorIndex;
+/**
+ * Flat (exhaustive) vector index. Every query is compared with every stored vector.
+ *
+ * With `quantization: 'int8' | 'binary'` (or a quantizer from a plugin) vectors are stored as compact codes in one
+ * contiguous buffer instead of one Float32Array per vector.
+ */
+function flat(options = {}) {
+    const quantizer = (0, vector_quantization_js_1.resolveQuantizer)(options.quantization);
+    const rescorer = (0, vector_quantization_js_1.resolveRescore)(options.rescore);
+    const factories = quantizerFactories(quantizer);
+    if (!quantizer) {
+        if (rescorer) {
+            throw new Error('The rescore option requires a quantization other than "none".');
+        }
+        return Object.assign((ctx) => new VectorIndex(ctx.dim), {
+            kind: 'flat',
+            fromJSON: VectorIndex.fromJSON,
+            fromBinarySnapshot: VectorIndex.fromBinarySnapshot
+        });
+    }
+    return Object.assign((ctx) => new vector_quantized_js_1.QuantizedVectorIndex({
+        dim: ctx.dim,
+        quantizer: quantizer.create(ctx.dim),
+        rescorer: rescorer?.create(ctx.dim),
+        oversample: options.oversample,
+        rescoreMargin: options.rescoreMargin
+    }), {
+        kind: 'flat',
+        fromJSON: (json) => (0, vector_quantized_js_1.isQuantizedVectorIndexPayload)(json)
+            ? vector_quantized_js_1.QuantizedVectorIndex.fromJSON(json, factories)
+            : VectorIndex.fromJSON(json),
+        fromBinarySnapshot: (snapshot) => (0, vector_quantized_js_1.isQuantizedVectorIndexPayload)(snapshot)
+            ? vector_quantized_js_1.QuantizedVectorIndex.fromBinarySnapshot(snapshot, factories)
+            : VectorIndex.fromBinarySnapshot(snapshot)
+    });
+}
+function quantizerFactories(quantizer) {
+    return quantizer ? { [quantizer.kind]: quantizer } : {};
+}
+// @todo: Write plugins for Node and Browsers to use parallel computation for this function
+function findSimilarVectors(targetVector, keys, vectors, length, threshold) {
+    const similarVectors = [];
+    if (keys) {
+        for (const vectorId of keys) {
+            const entry = vectors.get(vectorId);
+            if (!entry) {
+                continue;
+            }
+            const score = (0, vector_math_js_1.dotProduct)(targetVector, entry[1], length);
+            if (score >= threshold) {
+                similarVectors.push([vectorId, score]);
+            }
+        }
+        return similarVectors;
+    }
+    for (const [vectorId, [, vector]] of vectors) {
+        const score = (0, vector_math_js_1.dotProduct)(targetVector, vector, length);
+        if (score >= threshold) {
+            similarVectors.push([vectorId, score]);
+        }
+    }
+    return similarVectors;
+}
+//# sourceMappingURL=vector.js.map

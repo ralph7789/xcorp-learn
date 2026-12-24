@@ -1,0 +1,564 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.QuantizedVectorIndex = exports.QUANTIZED_VECTOR_INDEX_FORMAT = void 0;
+exports.isQuantizedVectorIndexPayload = isQuantizedVectorIndexPayload;
+const vector_kmeans_js_1 = require("./vector-kmeans.js");
+const vector_math_js_1 = require("./vector-math.js");
+const vector_quantization_js_1 = require("./vector-quantization.js");
+exports.QUANTIZED_VECTOR_INDEX_FORMAT = 'zbsearch-quantized-vector-index@1';
+const EMPTY_SLOT = 0xffffffff;
+const DEFAULT_OVERSAMPLE = 10;
+const DEFAULT_RESCORE_MARGIN = 0.15;
+const QUANTIZER_PREFIX = 'quantizer.';
+const RESCORE_PREFIX = 'rescore.';
+/** Fixed-size min-heap of (slot, score) pairs used to keep the best rescoring candidates. */
+class TopCandidates {
+    capacity;
+    slots;
+    scores;
+    size = 0;
+    constructor(capacity) {
+        this.capacity = capacity;
+        this.slots = new Uint32Array(capacity);
+        this.scores = new Float64Array(capacity);
+    }
+    push(slot, score) {
+        if (this.size < this.capacity) {
+            let i = this.size++;
+            while (i > 0) {
+                const parent = (i - 1) >> 1;
+                if (this.scores[parent] <= score)
+                    break;
+                this.slots[i] = this.slots[parent];
+                this.scores[i] = this.scores[parent];
+                i = parent;
+            }
+            this.slots[i] = slot;
+            this.scores[i] = score;
+            return;
+        }
+        if (score <= this.scores[0]) {
+            return;
+        }
+        let i = 0;
+        const size = this.size;
+        for (;;) {
+            const left = 2 * i + 1;
+            if (left >= size)
+                break;
+            const right = left + 1;
+            const child = right < size && this.scores[right] < this.scores[left] ? right : left;
+            if (this.scores[child] >= score)
+                break;
+            this.slots[i] = this.slots[child];
+            this.scores[i] = this.scores[child];
+            i = child;
+        }
+        this.slots[i] = slot;
+        this.scores[i] = score;
+    }
+}
+function removeFromList(list, id) {
+    const index = list.indexOf(id);
+    if (index === -1) {
+        return;
+    }
+    const lastIndex = list.length - 1;
+    if (index !== lastIndex) {
+        list[index] = list[lastIndex];
+    }
+    list.pop();
+}
+/**
+ * A vector index that stores quantized codes in one contiguous buffer, optionally partitioned with IVF.
+ *
+ * Until the quantizer is trained (and, with IVF, until the centroids are trained) vectors are kept as float32 and
+ * searched exactly. Once enough vectors have been collected, the quantizer is fitted, the centroids trained, and
+ * every buffered vector encoded.
+ */
+class QuantizedVectorIndex {
+    size;
+    oversample;
+    rescoreMargin;
+    ivf;
+    quantizer;
+    lanes;
+    capacity = 0;
+    used = 0;
+    freeSlots = [];
+    slotIds = new Uint32Array(0);
+    slotClusters = new Uint32Array(0);
+    idToSlot = new Map();
+    pending = new Map();
+    centroids = [];
+    lists = [];
+    ivfTrained = false;
+    constructor(options) {
+        this.size = options.dim;
+        this.quantizer = options.quantizer;
+        this.oversample = options.oversample ?? DEFAULT_OVERSAMPLE;
+        this.rescoreMargin = options.rescoreMargin ?? DEFAULT_RESCORE_MARGIN;
+        this.ivf = options.ivf;
+        if (options.quantizer.dim !== options.dim || (options.rescorer && options.rescorer.dim !== options.dim)) {
+            throw new Error(`Vector quantizer dimension does not match the vector property size (${options.dim}).`);
+        }
+        this.lanes = [this.createLane(options.quantizer, 0)];
+        if (options.rescorer) {
+            this.lanes.push(this.createLane(options.rescorer, 0));
+        }
+        if (this.ivf) {
+            this.lists = Array.from({ length: this.ivf.nlist }, () => []);
+        }
+    }
+    get quantization() {
+        return this.quantizer.kind;
+    }
+    get rescore() {
+        return this.lanes[1]?.quantizer.kind ?? 'none';
+    }
+    /** Number of vectors stored, encoded or still waiting for training. */
+    get count() {
+        return this.idToSlot.size + this.pending.size;
+    }
+    /** True once vectors are encoded (the quantizer is trained and, with IVF, centroids are trained). */
+    get ready() {
+        return this.quantizer.ready && (!this.ivf || this.ivfTrained);
+    }
+    /** Bytes held by encoded vectors, rescoring copies and vectors waiting for training (excludes the id map). */
+    get byteLength() {
+        let bytes = 0;
+        for (const lane of this.lanes) {
+            bytes += lane.codes.u8.byteLength;
+        }
+        bytes += this.slotIds.byteLength + this.slotClusters.byteLength;
+        bytes += this.pending.size * this.size * 4;
+        bytes += this.centroids.length * this.size * 4;
+        return bytes;
+    }
+    getQuantizer() {
+        return this.quantizer;
+    }
+    createLane(quantizer, capacity) {
+        const stride = (0, vector_quantization_js_1.codeStride)(quantizer);
+        return { quantizer, stride, codes: (0, vector_quantization_js_1.createCodeBuffer)(stride * capacity) };
+    }
+    ensureCapacity(required) {
+        if (required <= this.capacity) {
+            return;
+        }
+        // Grow by 12.5% (plus a fixed step) rather than doubling: the codes are the bulk of the memory.
+        this.resize(Math.max(required, Math.ceil(this.capacity * 1.125) + 1024));
+    }
+    /** Releases the spare capacity kept for future inserts, e.g. after a bulk load. */
+    shrinkToFit() {
+        if (this.capacity > this.used) {
+            this.resize(this.used);
+        }
+    }
+    resize(capacity) {
+        for (const lane of this.lanes) {
+            const codes = (0, vector_quantization_js_1.createCodeBuffer)(lane.stride * capacity);
+            codes.u8.set(lane.codes.u8.subarray(0, lane.stride * Math.min(capacity, this.capacity)));
+            lane.codes = codes;
+        }
+        const kept = Math.min(capacity, this.capacity);
+        const slotIds = new Uint32Array(capacity).fill(EMPTY_SLOT);
+        slotIds.set(this.slotIds.subarray(0, kept));
+        this.slotIds = slotIds;
+        if (this.ivf) {
+            const slotClusters = new Uint32Array(capacity);
+            slotClusters.set(this.slotClusters.subarray(0, kept));
+            this.slotClusters = slotClusters;
+        }
+        this.capacity = capacity;
+    }
+    allocateSlot(id) {
+        let slot = this.freeSlots.pop();
+        if (slot === undefined) {
+            this.ensureCapacity(this.used + 1);
+            slot = this.used++;
+        }
+        this.slotIds[slot] = id;
+        this.idToSlot.set(id, slot);
+        return slot;
+    }
+    encodeInto(id, vector) {
+        const slot = this.allocateSlot(id);
+        for (const lane of this.lanes) {
+            lane.quantizer.encode(vector, lane.codes, slot * lane.stride);
+        }
+        if (this.ivf) {
+            const cluster = (0, vector_math_js_1.nearestCentroidIndex)(vector, this.centroids, this.size);
+            this.slotClusters[slot] = cluster;
+            this.lists[cluster].push(id);
+        }
+    }
+    add(internalDocumentId, value) {
+        const stored = new Float32Array(value);
+        (0, vector_math_js_1.normalizeVector)(stored, this.size);
+        this.remove(internalDocumentId);
+        if (!this.ready) {
+            this.pending.set(internalDocumentId, stored);
+            this.maybeTrain();
+            return;
+        }
+        this.encodeInto(internalDocumentId, stored);
+    }
+    remove(internalDocumentId) {
+        if (this.pending.delete(internalDocumentId)) {
+            return;
+        }
+        const slot = this.idToSlot.get(internalDocumentId);
+        if (slot === undefined) {
+            return;
+        }
+        this.idToSlot.delete(internalDocumentId);
+        this.slotIds[slot] = EMPTY_SLOT;
+        this.freeSlots.push(slot);
+        if (this.ivf) {
+            removeFromList(this.lists[this.slotClusters[slot]], internalDocumentId);
+        }
+    }
+    trainingThreshold() {
+        let threshold = 0;
+        if (!this.quantizer.ready) {
+            threshold = Math.max(threshold, this.quantizer.trainingSize ?? 1);
+        }
+        if (this.ivf && !this.ivfTrained) {
+            threshold = Math.max(threshold, this.ivf.trainMin);
+        }
+        return threshold;
+    }
+    maybeTrain() {
+        if (this.pending.size >= this.trainingThreshold()) {
+            this.train();
+        }
+    }
+    /** Fits the quantizer and the IVF centroids on the buffered vectors, then encodes them. */
+    train() {
+        if (this.pending.size === 0) {
+            return;
+        }
+        const vectors = Array.from(this.pending.values());
+        if (!this.quantizer.ready) {
+            if (!this.quantizer.fit) {
+                throw new Error(`Vector quantizer "${this.quantizer.kind}" is not ready and has no fit() method.`);
+            }
+            this.quantizer.fit(vectors);
+        }
+        if (this.ivf && !this.ivfTrained) {
+            this.centroids = (0, vector_kmeans_js_1.trainCentroids)(vectors, this.ivf.nlist, this.size);
+            this.ivfTrained = true;
+        }
+        const entries = Array.from(this.pending.entries());
+        this.pending.clear();
+        for (const [id, vector] of entries) {
+            this.encodeInto(id, vector);
+        }
+    }
+    /**
+     * Re-trains the quantizer and re-encodes every vector. Vectors are taken from `sample` for training when given,
+     * otherwise from the rescoring copy (when kept) or from the decoded codes.
+     */
+    refit(sample) {
+        if (!this.quantizer.fit) {
+            return;
+        }
+        const sources = this.collectVectors();
+        const training = sample
+            ? Array.from(sample, (vector) => {
+                const stored = new Float32Array(vector);
+                (0, vector_math_js_1.normalizeVector)(stored, this.size);
+                return stored;
+            })
+            : sources.map(([, vector]) => vector);
+        if (training.length === 0) {
+            return;
+        }
+        this.quantizer.fit(training);
+        this.resetStorage();
+        for (const [id, vector] of sources) {
+            this.pending.set(id, vector);
+        }
+        this.train();
+    }
+    /**
+     * The normalized vector stored for a document, at the best precision available: the buffered float32 vector
+     * before training, else the rescoring copy when one is kept, else the decoded code. Returns `undefined` for
+     * unknown ids or quantizers that cannot decode. Used to rebuild vectors for `includeVectors`.
+     */
+    getVector(internalDocumentId) {
+        const pending = this.pending.get(internalDocumentId);
+        if (pending) {
+            return pending.slice();
+        }
+        const slot = this.idToSlot.get(internalDocumentId);
+        if (slot === undefined) {
+            return undefined;
+        }
+        const lane = this.lanes[1] ?? this.lanes[0];
+        if (!lane.quantizer.decode) {
+            return undefined;
+        }
+        const vector = new Float32Array(this.size);
+        lane.quantizer.decode(lane.codes, slot * lane.stride, vector);
+        (0, vector_math_js_1.normalizeVector)(vector, this.size);
+        return vector;
+    }
+    /** Returns every stored vector at the best precision available. */
+    collectVectors() {
+        const out = Array.from(this.pending.entries());
+        const lane = this.lanes[1] ?? this.lanes[0];
+        if (!lane.quantizer.decode) {
+            throw new Error(`Vector quantizer "${lane.quantizer.kind}" cannot decode vectors.`);
+        }
+        for (const [id, slot] of this.idToSlot) {
+            const vector = new Float32Array(this.size);
+            lane.quantizer.decode(lane.codes, slot * lane.stride, vector);
+            (0, vector_math_js_1.normalizeVector)(vector, this.size);
+            out.push([id, vector]);
+        }
+        return out;
+    }
+    resetStorage() {
+        this.lanes = this.lanes.map((lane) => this.createLane(lane.quantizer, 0));
+        this.capacity = 0;
+        this.used = 0;
+        this.freeSlots = [];
+        this.slotIds = new Uint32Array(0);
+        this.slotClusters = new Uint32Array(0);
+        this.idToSlot.clear();
+        if (this.ivf) {
+            this.lists = Array.from({ length: this.ivf.nlist }, () => []);
+        }
+    }
+    find(vector, similarity, whereFiltersIDs, options) {
+        const query = new Float32Array(vector);
+        if ((0, vector_math_js_1.normalizeVector)(query, this.size) === 0) {
+            return [];
+        }
+        const results = [];
+        for (const [id, stored] of this.pending) {
+            if (whereFiltersIDs && !whereFiltersIDs.has(id)) {
+                continue;
+            }
+            const score = (0, vector_math_js_1.dotProduct)(query, stored, this.size);
+            if (score >= similarity) {
+                results.push([id, score]);
+            }
+        }
+        if (this.idToSlot.size === 0) {
+            return results;
+        }
+        const primary = this.lanes[0];
+        const rescorer = this.lanes[1];
+        const prepared = primary.quantizer.prepareQuery(query);
+        const { codes, stride, quantizer } = primary;
+        if (!rescorer) {
+            this.forEachCandidate(query, whereFiltersIDs, (slot) => {
+                const score = quantizer.score(prepared, codes, slot * stride);
+                if (score >= similarity) {
+                    results.push([this.slotIds[slot], score]);
+                }
+            });
+            return results;
+        }
+        const candidates = [];
+        const limit = options?.limit;
+        if (limit !== undefined && limit > 0) {
+            const top = new TopCandidates(Math.max(1, Math.ceil(limit * this.oversample)));
+            this.forEachCandidate(query, whereFiltersIDs, (slot) => {
+                top.push(slot, quantizer.score(prepared, codes, slot * stride));
+            });
+            for (let i = 0; i < top.size; i++) {
+                candidates.push(top.slots[i]);
+            }
+        }
+        else {
+            const threshold = similarity - this.rescoreMargin;
+            this.forEachCandidate(query, whereFiltersIDs, (slot) => {
+                if (quantizer.score(prepared, codes, slot * stride) >= threshold) {
+                    candidates.push(slot);
+                }
+            });
+        }
+        const rescoreQuery = rescorer.quantizer.prepareQuery(query);
+        for (const slot of candidates) {
+            const score = rescorer.quantizer.score(rescoreQuery, rescorer.codes, slot * rescorer.stride);
+            if (score >= similarity) {
+                results.push([this.slotIds[slot], score]);
+            }
+        }
+        return results;
+    }
+    forEachCandidate(query, whereFiltersIDs, visit) {
+        if (this.ivf) {
+            const probes = (0, vector_kmeans_js_1.getProbeCentroids)(query, this.centroids, this.ivf.nprobe, this.size);
+            for (const cluster of probes) {
+                const list = this.lists[cluster];
+                for (let i = 0; i < list.length; i++) {
+                    const id = list[i];
+                    if (whereFiltersIDs && !whereFiltersIDs.has(id)) {
+                        continue;
+                    }
+                    visit(this.idToSlot.get(id));
+                }
+            }
+            return;
+        }
+        if (whereFiltersIDs && whereFiltersIDs.size < this.idToSlot.size) {
+            for (const id of whereFiltersIDs) {
+                const slot = this.idToSlot.get(id);
+                if (slot !== undefined) {
+                    visit(slot);
+                }
+            }
+            return;
+        }
+        const slotIds = this.slotIds;
+        for (let slot = 0; slot < this.used; slot++) {
+            const id = slotIds[slot];
+            if (id === EMPTY_SLOT || (whereFiltersIDs && !whereFiltersIDs.has(id))) {
+                continue;
+            }
+            visit(slot);
+        }
+    }
+    toBinarySnapshot() {
+        const count = this.idToSlot.size;
+        const ids = new Uint32Array(count);
+        const clusters = this.ivf ? new Uint32Array(count) : undefined;
+        const laneCodes = this.lanes.map((lane) => new Uint8Array(count * lane.stride));
+        let i = 0;
+        for (let slot = 0; slot < this.used; slot++) {
+            const id = this.slotIds[slot];
+            if (id === EMPTY_SLOT) {
+                continue;
+            }
+            ids[i] = id;
+            if (clusters) {
+                clusters[i] = this.slotClusters[slot];
+            }
+            for (let l = 0; l < this.lanes.length; l++) {
+                const lane = this.lanes[l];
+                const start = slot * lane.stride;
+                laneCodes[l].set(lane.codes.u8.subarray(start, start + lane.stride), i * lane.stride);
+            }
+            i++;
+        }
+        const pendingIds = new Uint32Array(this.pending.size);
+        const pendingVectors = new Float32Array(this.pending.size * this.size);
+        let p = 0;
+        for (const [id, vector] of this.pending) {
+            pendingIds[p] = id;
+            pendingVectors.set(vector, p * this.size);
+            p++;
+        }
+        const quantizerSnapshot = this.quantizer.toSnapshot();
+        const rescorer = this.lanes[1]?.quantizer;
+        const rescoreSnapshot = rescorer?.toSnapshot();
+        const arrays = {
+            ids,
+            codes: laneCodes[0],
+            pendingIds,
+            pendingVectors,
+            ...(0, vector_quantization_js_1.prefixArrays)(QUANTIZER_PREFIX, quantizerSnapshot.arrays)
+        };
+        if (rescoreSnapshot) {
+            arrays.rescoreCodes = laneCodes[1];
+            Object.assign(arrays, (0, vector_quantization_js_1.prefixArrays)(RESCORE_PREFIX, rescoreSnapshot.arrays));
+        }
+        if (this.ivf) {
+            arrays.clusters = clusters;
+            const centroids = new Float32Array(this.centroids.length * this.size);
+            this.centroids.forEach((centroid, index) => centroids.set(centroid, index * this.size));
+            arrays.centroids = centroids;
+        }
+        return {
+            meta: {
+                kind: this.ivf ? 'ivf' : 'flat',
+                format: exports.QUANTIZED_VECTOR_INDEX_FORMAT,
+                size: this.size,
+                count,
+                oversample: this.oversample,
+                rescoreMargin: this.rescoreMargin,
+                quantization: { kind: this.quantizer.kind, meta: quantizerSnapshot.meta },
+                rescore: rescorer ? { kind: rescorer.kind, meta: rescoreSnapshot.meta } : null,
+                ivf: this.ivf ? { ...this.ivf, trained: this.ivfTrained } : null
+            },
+            arrays
+        };
+    }
+    static fromBinarySnapshot(snapshot, factories = {}) {
+        const meta = snapshot.meta;
+        const restore = (spec, prefix) => {
+            const factory = factories[spec.kind] ?? vector_quantization_js_1.builtinQuantizers[spec.kind];
+            if (!factory) {
+                throw new Error(`Vector index was saved with the "${spec.kind}" quantizer. Pass the same quantizer in the indexes option of create() before loading.`);
+            }
+            return factory.fromSnapshot({ meta: spec.meta, arrays: (0, vector_quantization_js_1.unprefixArrays)(prefix, snapshot.arrays) });
+        };
+        const ivfConfig = meta.ivf
+            ? { nlist: meta.ivf.nlist, nprobe: meta.ivf.nprobe, trainMin: meta.ivf.trainMin }
+            : undefined;
+        const index = new QuantizedVectorIndex({
+            dim: meta.size,
+            quantizer: restore(meta.quantization, QUANTIZER_PREFIX),
+            rescorer: meta.rescore ? restore(meta.rescore, RESCORE_PREFIX) : undefined,
+            oversample: meta.oversample,
+            rescoreMargin: meta.rescoreMargin,
+            ivf: ivfConfig
+        });
+        const arrays = snapshot.arrays;
+        const ids = arrays.ids;
+        const count = ids.length;
+        if (meta.ivf?.trained) {
+            const centroids = arrays.centroids;
+            index.centroids = [];
+            for (let c = 0; c < centroids.length / meta.size; c++) {
+                index.centroids.push(centroids.slice(c * meta.size, (c + 1) * meta.size));
+            }
+            index.ivfTrained = true;
+        }
+        index.ensureCapacity(count);
+        const laneArrays = [arrays.codes, arrays.rescoreCodes];
+        for (let l = 0; l < index.lanes.length; l++) {
+            const lane = index.lanes[l];
+            const source = laneArrays[l];
+            lane.codes.u8.set(new Uint8Array(source.buffer, source.byteOffset, count * lane.stride));
+        }
+        const clusters = arrays.clusters;
+        for (let i = 0; i < count; i++) {
+            const id = ids[i];
+            index.slotIds[i] = id;
+            index.idToSlot.set(id, i);
+            if (index.ivf && clusters) {
+                index.slotClusters[i] = clusters[i];
+                index.lists[clusters[i]].push(id);
+            }
+        }
+        index.used = count;
+        const pendingIds = arrays.pendingIds;
+        const pendingVectors = arrays.pendingVectors;
+        for (let i = 0; i < pendingIds.length; i++) {
+            index.pending.set(pendingIds[i], pendingVectors.slice(i * meta.size, (i + 1) * meta.size));
+        }
+        return index;
+    }
+    toJSON() {
+        const snapshot = this.toBinarySnapshot();
+        return { kind: this.ivf ? 'ivf' : 'flat', format: exports.QUANTIZED_VECTOR_INDEX_FORMAT, ...(0, vector_quantization_js_1.snapshotToJSON)(snapshot) };
+    }
+    static fromJSON(json, factories = {}) {
+        return QuantizedVectorIndex.fromBinarySnapshot((0, vector_quantization_js_1.snapshotFromJSON)(json), factories);
+    }
+}
+exports.QuantizedVectorIndex = QuantizedVectorIndex;
+function isQuantizedVectorIndexPayload(payload) {
+    if (!payload || typeof payload !== 'object') {
+        return false;
+    }
+    const record = payload;
+    return record.format === exports.QUANTIZED_VECTOR_INDEX_FORMAT || record.meta?.format === exports.QUANTIZED_VECTOR_INDEX_FORMAT;
+}
+//# sourceMappingURL=vector-quantized.js.map

@@ -1,0 +1,463 @@
+import { clamp, distance, round } from "./gesture-shared.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/gesture-math.js
+const ELASTIC_FACTOR = .2;
+const RUBBER_BAND_CONSTANT = .28;
+const RUBBER_BAND_DIMENSION_FACTOR = .16;
+const RUBBER_BAND_DIMENSION_FACTOR_MOUSE = .09;
+function rubberBandPanDimension(viewportPx, zoom, factor = RUBBER_BAND_DIMENSION_FACTOR) {
+	if (viewportPx <= 0 || zoom <= 0) return 0;
+	return viewportPx * factor / zoom;
+}
+function rubberBandDistance(overscroll, dimension, constant = RUBBER_BAND_CONSTANT) {
+	if (overscroll <= 0 || dimension <= 0 || constant <= 0) return 0;
+	return overscroll * dimension * constant / (dimension + constant * overscroll);
+}
+function rubberBandClamp(value, min, max, dimension, constant = RUBBER_BAND_CONSTANT) {
+	if (value < min) return min - rubberBandDistance(min - value, dimension, constant);
+	if (value > max) return max + rubberBandDistance(value - max, dimension, constant);
+	return value;
+}
+function elasticClamp(value, min, max, factor = ELASTIC_FACTOR) {
+	if (value < min) return min - (min - value) * factor;
+	if (value > max) return max + (value - max) * factor;
+	return value;
+}
+function invertElasticClamp(displayed, min, max, factor = ELASTIC_FACTOR) {
+	if (factor <= 0) return displayed < min ? min : displayed > max ? max : displayed;
+	if (displayed < min) return min - (min - displayed) / factor;
+	if (displayed > max) return max + (displayed - max) / factor;
+	return displayed;
+}
+const ZOOM_SNAPBACK_HAPTIC_MIN_OVERSHOOT = .01;
+function isPerceptibleZoomSnapback(zoom, minZoom, maxZoom) {
+	const bound = clamp(zoom, minZoom, maxZoom);
+	return Math.abs(zoom - bound) > bound * ZOOM_SNAPBACK_HAPTIC_MIN_OVERSHOOT;
+}
+function panOffsetRange(contentSize, zoom, viewportStart, viewportEnd, stageCenter, minZoom = 1) {
+	if (zoom <= 0 || contentSize <= 0) return {
+		min: 0,
+		max: 0,
+		overflows: false
+	};
+	const viewportSize = viewportEnd - viewportStart;
+	const viewportCenter = (viewportStart + viewportEnd) / 2;
+	const alignStart = (viewportStart - stageCenter) / zoom + contentSize / 2;
+	const alignEnd = (viewportEnd - stageCenter) / zoom - contentSize / 2;
+	if (contentSize * zoom <= viewportSize + .5) {
+		const zoomFit = viewportSize / contentSize;
+		if (!(zoomFit > minZoom + 1e-6) || zoom <= minZoom + 1e-6) return {
+			min: 0,
+			max: 0,
+			overflows: false
+		};
+		const home = Math.min(1, Math.max(0, (zoom - minZoom) / (zoomFit - minZoom))) * ((viewportCenter - stageCenter) / zoomFit);
+		return {
+			min: home,
+			max: home,
+			overflows: false
+		};
+	}
+	return {
+		min: alignEnd,
+		max: alignStart,
+		overflows: true
+	};
+}
+function clampOffsetToViewport(offsetX, offsetY, contentW, contentH, zoom, viewport, stage, minZoom = 1) {
+	const xRange = panOffsetRange(contentW, zoom, viewport.left, viewport.right, stage.left + stage.width / 2, minZoom);
+	const yRange = panOffsetRange(contentH, zoom, viewport.top, viewport.bottom, stage.top + stage.height / 2, minZoom);
+	return {
+		x: clamp(offsetX, xRange.min, xRange.max),
+		y: clamp(offsetY, yRange.min, yRange.max),
+		overflowsX: xRange.overflows,
+		overflowsY: yRange.overflows
+	};
+}
+function scaleZoom(value, delta, factor) {
+	return value * Math.min(1 + Math.abs(delta / factor), 2) ** Math.sign(delta);
+}
+function isTrackpadPinchWheel(ctrlKey, physicalCtrlHeld) {
+	return ctrlKey && !physicalCtrlHeld;
+}
+function computeMaxZoom(imageW, imageH, containerW, containerH, minZoom, fallback) {
+	if (containerW === 0 || containerH === 0) return fallback;
+	const natural = Math.max(imageW / containerW, imageH / containerH);
+	return Math.max(natural, minZoom + 1);
+}
+function pinchPanOffset(originOffset, originFocal, originZoom, currentFocal, currentZoom) {
+	if (!(originZoom > 0) || !(currentZoom > 0)) return originOffset;
+	return originOffset + currentFocal / currentZoom - originFocal / originZoom;
+}
+function focalOffset(currentOffset, focal, fromZoom, toZoom) {
+	return pinchPanOffset(currentOffset, focal, fromZoom, focal, toZoom);
+}
+function projectFocalZoom(currentZoom, currentOffsetX, currentOffsetY, targetZoom, focalX, focalY, rangeX, rangeY) {
+	if (!(targetZoom > 0) || !(currentZoom > 0)) return {
+		zoom: currentZoom,
+		offsetX: currentOffsetX,
+		offsetY: currentOffsetY
+	};
+	return {
+		zoom: targetZoom,
+		offsetX: clamp(focalOffset(currentOffsetX, focalX, currentZoom, targetZoom), rangeX.min, rangeX.max),
+		offsetY: clamp(focalOffset(currentOffsetY, focalY, currentZoom, targetZoom), rangeY.min, rangeY.max)
+	};
+}
+function pinchZoom(initialZoom, initialDistance, currentDistance) {
+	return initialZoom / initialDistance * currentDistance;
+}
+const PINCH_ENGAGE_SPREAD_PAN_RATIO = .14;
+const PINCH_PAN_ALIGNMENT = .6;
+const PINCH_PAN_DOMINANCE = 1.35;
+function pinchFingerAlignment(a0x, a0y, a1x, a1y, b0x, b0y, b1x, b1y, minTravel = 10) {
+	const dax = a1x - a0x;
+	const day = a1y - a0y;
+	const dbx = b1x - b0x;
+	const dby = b1y - b0y;
+	const la = Math.hypot(dax, day);
+	const lb = Math.hypot(dbx, dby);
+	if (la < minTravel || lb < minTravel) return null;
+	return (dax * dbx + day * dby) / (la * lb);
+}
+function pinchMotionComponents(a0x, a0y, a1x, a1y, b0x, b0y, b1x, b1y) {
+	const axisX = b0x - a0x;
+	const axisY = b0y - a0y;
+	const axisLen = Math.hypot(axisX, axisY) || 1;
+	const ux = axisX / axisLen;
+	const uy = axisY / axisLen;
+	const dax = a1x - a0x;
+	const day = a1y - a0y;
+	const dbx = b1x - b0x;
+	const dby = b1y - b0y;
+	return {
+		spread: Math.abs(dbx * ux + dby * uy - (dax * ux + day * uy)),
+		pan: Math.hypot((dax + dbx) / 2, (day + dby) / 2)
+	};
+}
+function isTwoFingerPanIntent(spreadDelta, panTravel, alignment) {
+	if (alignment != null && alignment >= .6) return true;
+	return panTravel >= 14 && panTravel > spreadDelta * 1.35;
+}
+function pinchEngageSpread(initialDistance, panIntent) {
+	if (panIntent) return Math.max(28, initialDistance * PINCH_ENGAGE_SPREAD_PAN_RATIO);
+	return 10;
+}
+function resolvePinchZoom(input) {
+	const { initialZoom, initialDistance, currentDistance, engaged, alignment, panTravel } = input;
+	if (!(initialDistance > 0)) return {
+		zoom: initialZoom,
+		engaged,
+		baselineDistance: Math.max(initialDistance, 1)
+	};
+	const spreadDelta = Math.abs(currentDistance - initialDistance);
+	const panIntent = isTwoFingerPanIntent(spreadDelta, panTravel, alignment);
+	const gate = pinchEngageSpread(initialDistance, panIntent);
+	if (!engaged) {
+		if (spreadDelta <= gate) return {
+			zoom: initialZoom,
+			engaged: false,
+			baselineDistance: initialDistance
+		};
+		const signed = currentDistance - initialDistance;
+		const baseline = panIntent ? initialDistance + Math.sign(signed || 1) * gate : initialDistance;
+		return {
+			zoom: pinchZoom(initialZoom, baseline, currentDistance),
+			engaged: true,
+			baselineDistance: baseline
+		};
+	}
+	return {
+		zoom: pinchZoom(initialZoom, initialDistance, currentDistance),
+		engaged: true,
+		baselineDistance: initialDistance
+	};
+}
+function doubleTapTargetZoom(zoom, minZoom, maxZoom, zoomStep) {
+	return zoom > minZoom ? minZoom : Math.min(zoomStep, maxZoom);
+}
+const PAN_PHYSICS_FRICTION = 3.2;
+const PAN_PHYSICS_SPRING_MOUSE = {
+	stiffness: 480,
+	damping: 44
+};
+const PAN_PHYSICS_SPRING_TOUCH = {
+	stiffness: 210,
+	damping: 30
+};
+const ZOOM_SNAP_SPRING = {
+	stiffness: 600,
+	damping: 49
+};
+function zoomSnapSeedVelocity(from, target) {
+	return (target - from) * Math.sqrt(ZOOM_SNAP_SPRING.stiffness);
+}
+const ZOOM_SNAP_STOP_SPEED = .08;
+const ZOOM_SNAP_STOP_DISTANCE = .001;
+const SETTLE_BAKE_DT = 1 / 60;
+const SETTLE_BAKE_MAX_FRAMES = 720;
+const SETTLE_BAKE_MAX_KEYFRAMES = 64;
+function bakeSettlePath(input) {
+	const { minZoom, maxZoom, panSpring, geometryAt, restOffsetsAt } = input;
+	let z = input.zoom;
+	const bound = clamp(z, minZoom, maxZoom);
+	let zoomActive = Math.abs(z - bound) > 1e-6;
+	let vz = input.vz ?? (zoomActive ? zoomSnapSeedVelocity(z, bound) : 0);
+	if (!zoomActive) vz = 0;
+	let x = input.offsetX;
+	let y = input.offsetY;
+	let vx = input.vx;
+	let vy = input.vy;
+	const geo = geometryAt(z);
+	if (!geo) return null;
+	const outX = x < geo.x.min || x > geo.x.max;
+	const outY = y < geo.y.min || y > geo.y.max;
+	if (!geo.x.overflows && !outX) vx = 0;
+	if (!geo.y.overflows && !outY) vy = 0;
+	let panActive = outX || outY || Math.hypot(vx, vy) >= 12;
+	if (!zoomActive && !panActive) return null;
+	const gBound = geometryAt(bound);
+	const glueX = input.focalX != null && gBound?.x.overflows === true;
+	const glueY = input.focalY != null && gBound?.y.overflows === true;
+	const path = [];
+	let frames = 0;
+	while ((zoomActive || panActive) && frames < SETTLE_BAKE_MAX_FRAMES) {
+		frames += 1;
+		const zPrev = z;
+		if (zoomActive) {
+			const step = stepPanPhysicsAxis({
+				position: z,
+				velocity: vz,
+				min: bound,
+				max: bound,
+				canCoast: false
+			}, SETTLE_BAKE_DT, PAN_PHYSICS_FRICTION, ZOOM_SNAP_SPRING.stiffness, ZOOM_SNAP_SPRING.damping, ZOOM_SNAP_STOP_SPEED, ZOOM_SNAP_STOP_DISTANCE);
+			vz = step.velocity;
+			z = step.position;
+			if (step.settled) {
+				zoomActive = false;
+				vz = 0;
+			}
+		}
+		if (zPrev !== z && (glueX || glueY)) {
+			if (glueX) x = focalOffset(x, input.focalX, zPrev, z);
+			if (glueY) y = focalOffset(y, input.focalY, zPrev, z);
+		}
+		if (panActive) {
+			const g = geometryAt(z);
+			if (!g) break;
+			const next = stepPanPhysics2D({
+				x,
+				y,
+				vx,
+				vy
+			}, g.x, g.y, g.x.overflows, g.y.overflows, SETTLE_BAKE_DT, panSpring, input.panFriction);
+			x = next.x;
+			y = next.y;
+			vx = next.vx;
+			vy = next.vy;
+			if (next.settled) panActive = false;
+		} else if (zPrev !== z) {
+			const rest2 = restOffsetsAt(bound, x, y);
+			if (rest2.x !== x || rest2.y !== y) {
+				const denom = zPrev - bound;
+				const f = denom !== 0 ? Math.min(1, Math.max(0, (zPrev - z) / denom)) : 1;
+				x += (rest2.x - x) * f;
+				y += (rest2.y - y) * f;
+			}
+		}
+		path.push({
+			zoom: z,
+			offsetX: x,
+			offsetY: y
+		});
+	}
+	if (z !== bound && (glueX || glueY)) {
+		if (glueX) x = focalOffset(x, input.focalX, z, bound);
+		if (glueY) y = focalOffset(y, input.focalY, z, bound);
+	}
+	const rest = restOffsetsAt(bound, x, y);
+	const total = path.length + 1;
+	const durationMs = total * SETTLE_BAKE_DT * 1e3;
+	let keptPath = path;
+	let offsets;
+	if (path.length > SETTLE_BAKE_MAX_KEYFRAMES) {
+		const stride = Math.ceil(path.length / SETTLE_BAKE_MAX_KEYFRAMES);
+		keptPath = [];
+		offsets = [];
+		for (let i = stride - 1; i < path.length - 1; i += stride) {
+			keptPath.push(path[i]);
+			offsets.push((i + 1) / total);
+		}
+		keptPath.push(path[path.length - 1]);
+		offsets.push(path.length / total);
+	} else offsets = path.map((_, i) => (i + 1) / total);
+	return {
+		path: keptPath,
+		offsets,
+		durationMs,
+		zoom: bound,
+		offsetX: rest.x,
+		offsetY: rest.y
+	};
+}
+const DISCRETE_ZOOM_EASE = {
+	x1: .42,
+	y1: 0,
+	x2: .58,
+	y2: 1
+};
+const DISCRETE_ZOOM_MIN_CARRY_TANGENT = .02;
+function lerpSettlePoseMatrix(a, b, t) {
+	const z = a.zoom + (b.zoom - a.zoom) * t;
+	if (!(z > 0)) return { ...b };
+	const e = a.zoom * a.offsetX + (b.zoom * b.offsetX - a.zoom * a.offsetX) * t;
+	const f = a.zoom * a.offsetY + (b.zoom * b.offsetY - a.zoom * a.offsetY) * t;
+	return {
+		zoom: z,
+		offsetX: e / z,
+		offsetY: f / z
+	};
+}
+function bakeDiscreteZoomPath(input) {
+	const { from, to, durationMs } = input;
+	if (!(from.zoom > 0) || !(to.zoom > 0) || !(durationMs > 0)) return null;
+	const zoomDelta = to.zoom - from.zoom;
+	if (Math.abs(zoomDelta) < 1e-9) return null;
+	const rawTangent = (input.vZoom ?? 0) * (durationMs / 1e3) / zoomDelta;
+	const m0 = clamp(rawTangent, -4, 4);
+	const n = 32;
+	const path = [];
+	const offsets = [];
+	if (Math.abs(m0) < DISCRETE_ZOOM_MIN_CARRY_TANGENT) {
+		const { x1, y1, x2, y2 } = DISCRETE_ZOOM_EASE;
+		for (let i = 1; i < n; i++) {
+			const t = i / n;
+			const omt = 1 - t;
+			const b1 = 3 * omt * omt * t;
+			const b2 = 3 * omt * t * t;
+			const t3 = t * t * t;
+			const x = b1 * x1 + b2 * x2 + t3;
+			const y = b1 * y1 + b2 * y2 + t3;
+			offsets.push(x);
+			path.push(lerpSettlePoseMatrix(from, to, y));
+		}
+	} else for (let i = 1; i < n; i++) {
+		const t = i / n;
+		const t2 = t * t;
+		const t3 = t2 * t;
+		const s = m0 * (t3 - 2 * t2 + t) + (3 * t2 - 2 * t3);
+		offsets.push(t);
+		path.push(lerpSettlePoseMatrix(from, to, s));
+	}
+	return {
+		path,
+		offsets,
+		durationMs
+	};
+}
+PAN_PHYSICS_SPRING_MOUSE.stiffness;
+PAN_PHYSICS_SPRING_MOUSE.damping;
+const PAN_PHYSICS_STOP_DISTANCE = .08;
+function computeMomentumVelocity(samples, zoom, threshold) {
+	if (samples.length < 2 || zoom <= 0) return null;
+	const first = samples[0];
+	const last = samples[samples.length - 1];
+	const dt = last.t - first.t;
+	if (dt <= 0) return null;
+	const vxScreen = (last.x - first.x) / dt * 1e3;
+	const vyScreen = (last.y - first.y) / dt * 1e3;
+	if (Math.hypot(vxScreen, vyScreen) <= threshold) return null;
+	return {
+		vx: vxScreen / zoom,
+		vy: vyScreen / zoom
+	};
+}
+function stepPanPhysicsAxis(axis, dt, friction = PAN_PHYSICS_FRICTION, stiffness = PAN_PHYSICS_SPRING_MOUSE.stiffness, damping = PAN_PHYSICS_SPRING_MOUSE.damping, stopSpeed = 12, stopDistance = PAN_PHYSICS_STOP_DISTANCE) {
+	let { position: x, velocity: v } = axis;
+	const { min, max, canCoast } = axis;
+	if (dt <= 0) return {
+		position: x,
+		velocity: v,
+		settled: true
+	};
+	if (x < min || x > max) {
+		const target = x < min ? min : max;
+		const a = (target - x) * stiffness - v * damping;
+		v += a * dt;
+		x += v * dt;
+		if (x >= min && x <= max) {
+			if (!canCoast) return {
+				position: clamp(x, min, max),
+				velocity: 0,
+				settled: true
+			};
+			if (Math.abs(v) < stopSpeed) return {
+				position: clamp(x, min, max),
+				velocity: 0,
+				settled: true
+			};
+			return {
+				position: clamp(x, min, max),
+				velocity: v,
+				settled: false
+			};
+		}
+		const dist = Math.abs(x - target);
+		if (Math.abs(v) < stopSpeed && dist < stopDistance) return {
+			position: x,
+			velocity: 0,
+			settled: true
+		};
+		return {
+			position: x,
+			velocity: v,
+			settled: false
+		};
+	}
+	if (!canCoast) return {
+		position: x,
+		velocity: 0,
+		settled: true
+	};
+	v *= Math.exp(-friction * dt);
+	x += v * dt;
+	if (x < min || x > max) return {
+		position: x,
+		velocity: v,
+		settled: false
+	};
+	if (Math.abs(v) < stopSpeed) return {
+		position: x,
+		velocity: 0,
+		settled: true
+	};
+	return {
+		position: x,
+		velocity: v,
+		settled: false
+	};
+}
+function stepPanPhysics2D(state, xRange, yRange, canCoastX, canCoastY, dt, spring = PAN_PHYSICS_SPRING_MOUSE, friction = PAN_PHYSICS_FRICTION) {
+	const xStep = stepPanPhysicsAxis({
+		position: state.x,
+		velocity: state.vx,
+		min: xRange.min,
+		max: xRange.max,
+		canCoast: canCoastX
+	}, dt, friction, spring.stiffness, spring.damping);
+	const yStep = stepPanPhysicsAxis({
+		position: state.y,
+		velocity: state.vy,
+		min: yRange.min,
+		max: yRange.max,
+		canCoast: canCoastY
+	}, dt, friction, spring.stiffness, spring.damping);
+	return {
+		x: xStep.position,
+		y: yStep.position,
+		vx: xStep.velocity,
+		vy: yStep.velocity,
+		settled: xStep.settled && yStep.settled
+	};
+}
+export { DISCRETE_ZOOM_EASE, ELASTIC_FACTOR, PAN_PHYSICS_FRICTION, PAN_PHYSICS_SPRING_MOUSE, PAN_PHYSICS_SPRING_TOUCH, PAN_PHYSICS_STOP_DISTANCE, PINCH_ENGAGE_SPREAD_PAN_RATIO, PINCH_PAN_ALIGNMENT, PINCH_PAN_DOMINANCE, RUBBER_BAND_CONSTANT, RUBBER_BAND_DIMENSION_FACTOR, RUBBER_BAND_DIMENSION_FACTOR_MOUSE, SETTLE_BAKE_DT, ZOOM_SNAPBACK_HAPTIC_MIN_OVERSHOOT, ZOOM_SNAP_SPRING, ZOOM_SNAP_STOP_DISTANCE, ZOOM_SNAP_STOP_SPEED, bakeDiscreteZoomPath, bakeSettlePath, clamp, clampOffsetToViewport, computeMaxZoom, computeMomentumVelocity, distance, doubleTapTargetZoom, elasticClamp, focalOffset, invertElasticClamp, isPerceptibleZoomSnapback, isTrackpadPinchWheel, isTwoFingerPanIntent, panOffsetRange, pinchEngageSpread, pinchFingerAlignment, pinchMotionComponents, pinchPanOffset, pinchZoom, projectFocalZoom, resolvePinchZoom, round, rubberBandClamp, rubberBandDistance, rubberBandPanDimension, scaleZoom, stepPanPhysics2D, stepPanPhysicsAxis, zoomSnapSeedVelocity };

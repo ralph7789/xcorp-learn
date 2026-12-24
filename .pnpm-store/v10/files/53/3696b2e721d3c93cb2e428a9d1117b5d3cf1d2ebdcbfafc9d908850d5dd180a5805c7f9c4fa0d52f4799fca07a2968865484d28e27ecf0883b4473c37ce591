@@ -1,0 +1,4 @@
+import type { InternalDocumentID, InternalDocumentIDStore } from './internal-document-id-store.js';
+type Filters = Record<string, any>;
+export declare function searchLogicalFilters(filters: Filters, sharedInternalDocumentStore: InternalDocumentIDStore, searchProperties: (properties: Filters) => Set<InternalDocumentID>): Set<InternalDocumentID>;
+export {};

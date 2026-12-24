@@ -1,0 +1,15 @@
+import { LoaderDefinitionFunction } from "webpack";
+import { t as WebpackLoaderOptions } from "../index-CjBdkI4S.js";
+export interface MacroLoaderOptions extends WebpackLoaderOptions {
+  /** compile collections for the browser, see `transformMacroModule` */
+  browser: boolean;
+}
+/**
+ * Expand macro calls (`fumadocs-mdx/macro`) into static imports of content files.
+ *
+ * File filtering happens in the bundler configuration (`include` patterns as
+ * Webpack rule conditions/Turbopack rule globs), the loader only skips modules
+ * that don't use the macro API.
+ */
+declare const loader: LoaderDefinitionFunction<MacroLoaderOptions>;
+export { loader as default };

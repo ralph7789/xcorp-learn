@@ -1,0 +1,18 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/vt-capture-yield.js
+const CAPTURE_YIELD_MIN_ELEMENTS = 2500;
+function shouldYieldBeforeCapture(doc = typeof document === "undefined" ? void 0 : document) {
+	if (!doc) return false;
+	return doc.getElementsByTagName("*").length >= CAPTURE_YIELD_MIN_ELEMENTS;
+}
+function afterNextRenderFrame(frames) {
+	return new Promise((resolve) => {
+		requestAnimationFrame(() => {
+			if (frames === 1) {
+				resolve();
+				return;
+			}
+			requestAnimationFrame(() => resolve());
+		});
+	});
+}
+export { CAPTURE_YIELD_MIN_ELEMENTS, afterNextRenderFrame, shouldYieldBeforeCapture };

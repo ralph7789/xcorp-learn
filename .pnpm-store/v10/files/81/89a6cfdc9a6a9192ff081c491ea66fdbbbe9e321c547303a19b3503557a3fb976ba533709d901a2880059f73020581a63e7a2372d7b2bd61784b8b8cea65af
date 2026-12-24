@@ -1,0 +1,4 @@
+import { LoaderDefinitionFunction } from "webpack";
+import { t as WebpackLoaderOptions } from "../index-CjBdkI4S.js";
+declare const loader: LoaderDefinitionFunction<WebpackLoaderOptions>;
+export { loader as default };

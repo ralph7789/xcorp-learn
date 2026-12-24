@@ -1,0 +1,2 @@
+import { H as ExtractedReference, a as PluginContext, d as CompiledMDXProperties, i as Plugin, n as Core, o as PluginOption, r as CoreOptions, s as TransformOptions, t as CompilationContext } from "./core-Cm36WOux.js";
+export type { CompilationContext, CompiledMDXProperties, Core, CoreOptions, ExtractedReference, Plugin, PluginContext, PluginOption, TransformOptions };

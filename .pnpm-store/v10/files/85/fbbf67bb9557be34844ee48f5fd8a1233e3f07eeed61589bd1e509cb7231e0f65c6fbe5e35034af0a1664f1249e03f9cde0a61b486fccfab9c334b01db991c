@@ -1,0 +1,32 @@
+import createLucideIcon from "../createLucideIcon.js";
+// ../../node_modules/.pnpm/lucide-react@1.87.0_@types+react@19.3.3_react@19.3.1/node_modules/lucide-react/dist/esm/icons/circle-exclamation-point.mjs
+const __iconData = {
+	name: "circle-exclamation-point",
+	size: 24,
+	node: [
+		["circle", {
+			cx: "12",
+			cy: "12",
+			r: "10",
+			key: "1mglay"
+		}],
+		["line", {
+			x1: "12",
+			x2: "12",
+			y1: "8",
+			y2: "12",
+			key: "1pkeuh"
+		}],
+		["line", {
+			x1: "12",
+			x2: "12.01",
+			y1: "16",
+			y2: "16",
+			key: "4dfq90"
+		}]
+	],
+	aliases: ["alert-circle", "circle-alert"]
+};
+__iconData.node;
+const CircleExclamationPoint = createLucideIcon(__iconData);
+export { __iconData, CircleExclamationPoint as default };

@@ -1,0 +1,85 @@
+"use client";
+import Check from "../../../vendor/lucide-react/dist/esm/icons/check.js";
+import ChevronsUpDown from "../../../vendor/lucide-react/dist/esm/icons/chevrons-up-down.js";
+import { useMemo, useState } from "react";
+import Link from "fumadocs-core/link";
+import { usePathname } from "fumadocs-core/framework";
+import { cn } from "../../../utils/cn.js";
+import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover.js";
+import { isLayoutTabActive } from "../../shared/index.js";
+import { useTabsGroups, useTreePath } from "../../../contexts/tree.js";
+import { jsx, jsxs } from "react/jsx-runtime";
+// src/layouts/flux/slots/tab-dropdown.tsx
+function TabDropdown({ tabs: allTabs, placeholder, className, ...props }) {
+	const [open, setOpen] = useState(false);
+	const pathname = usePathname();
+	const path = useTreePath();
+	const tabs = useTabsGroups(allTabs).findLast((group) => typeof group.active?.root !== "string")?.options;
+	const selectedIdx = useMemo(() => {
+		return tabs?.findLastIndex((item) => isLayoutTabActive(item, path, pathname)) ?? -1;
+	}, [
+		tabs,
+		path,
+		pathname
+	]);
+	if (!tabs) return;
+	const onClick = () => {
+		setOpen(false);
+	};
+	return /* @__PURE__ */ jsxs(Popover, {
+		open,
+		onOpenChange: setOpen,
+		children: [(selectedIdx !== -1 || placeholder) && /* @__PURE__ */ jsxs(PopoverTrigger, {
+			className: cn("flex items-center gap-2 rounded-xl overflow-hidden p-1.5 border shadow-sm text-sm text-start transition-colors hover:bg-fd-accent hover:text-fd-accent-foreground data-[popup-open]:bg-fd-accent data-[popup-open]:text-fd-accent-foreground", className),
+			...props,
+			children: [/* @__PURE__ */ jsxs("span", {
+				className: "grid w-full min-w-0",
+				children: [placeholder && /* @__PURE__ */ jsx("span", {
+					className: labelClass(-1, selectedIdx),
+					children: placeholder
+				}), tabs.map((tab, i) => /* @__PURE__ */ jsxs("span", {
+					className: labelClass(i, selectedIdx),
+					children: [/* @__PURE__ */ jsx("div", {
+						className: "size-4.5 shrink-0 empty:hidden",
+						children: tab.icon
+					}), /* @__PURE__ */ jsx("p", {
+						className: "font-medium",
+						children: tab.title
+					})]
+				}, i))]
+			}), /* @__PURE__ */ jsx(ChevronsUpDown, { className: "shrink-0 ms-auto size-4 text-fd-muted-foreground" })]
+		}), /* @__PURE__ */ jsx(PopoverContent, {
+			align: "start",
+			className: "flex flex-col gap-1 max-w-svw p-1 fd-scroll-container",
+			children: tabs.map((item, i) => {
+				const isActive = i === selectedIdx;
+				if (!isActive && item.unlisted) return;
+				return /* @__PURE__ */ jsxs(Link, {
+					href: item.url,
+					onClick,
+					...item.props,
+					className: cn("flex items-center gap-1.5 rounded-lg p-1.5 hover:bg-fd-accent hover:text-fd-accent-foreground", item.props?.className),
+					children: [
+						/* @__PURE__ */ jsx("div", {
+							className: "shrink-0 mb-auto size-4.5 empty:hidden",
+							children: item.icon
+						}),
+						/* @__PURE__ */ jsxs("div", { children: [/* @__PURE__ */ jsx("p", {
+							className: "text-sm font-medium leading-none",
+							children: item.title
+						}), /* @__PURE__ */ jsx("p", {
+							className: "text-[0.8125rem] text-fd-muted-foreground mt-1 empty:hidden",
+							children: item.description
+						})] }),
+						/* @__PURE__ */ jsx(Check, { className: cn("shrink-0 ms-auto size-3.5 text-fd-primary", !isActive && "invisible") })
+					]
+				}, item.url);
+			})
+		})]
+	});
+}
+/** every label stays mounted, the current one slides in the direction of its order */
+function labelClass(index, current) {
+	return cn("col-start-1 row-start-1 flex min-w-0 overflow-hidden items-center text-nowrap gap-1.5 transition-[translate,opacity,visibility] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1),cubic-bezier(0.25,0.1,0.35,1),cubic-bezier(0.25,0.1,0.35,1)] motion-reduce:transition-none", index !== current && "invisible opacity-0", index < current && "-translate-y-full", index > current && "translate-y-full");
+}
+export { TabDropdown };

@@ -1,0 +1,13 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/morph-target.js
+function findItemMorphTarget(container, registry) {
+	return registry?.get(container) ?? container;
+}
+function findTriggerMorphTarget(container, registry) {
+	return registry?.get(container) ?? container;
+}
+function findDestinationMorphTarget(itemEl, itemRegistry, sharedDestination) {
+	if (sharedDestination) return sharedDestination;
+	if (!itemEl) return null;
+	return findItemMorphTarget(itemEl, itemRegistry);
+}
+export { findDestinationMorphTarget, findItemMorphTarget, findTriggerMorphTarget };

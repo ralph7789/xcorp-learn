@@ -1,0 +1,17 @@
+"use client";
+import { Suspense, useState } from "react";
+import { createHighlights } from "fumadocs-core/highlight/highlights";
+import { DynamicCodeBlock as DynamicCodeBlock$1 } from "./dynamic-codeblock.core.js";
+import { jsx } from "react/jsx-runtime";
+// src/components/dynamic-codeblock.tsx
+let defaultHighlighter;
+function DynamicCodeBlock({ options, ...props }) {
+	const [highlighter] = useState(() => options ? createHighlights(options) : defaultHighlighter ??= createHighlights());
+	const node = /* @__PURE__ */ jsx(DynamicCodeBlock$1, {
+		highlighter,
+		components: options?.components,
+		...props
+	});
+	return props.wrapInSuspense === false ? /* @__PURE__ */ jsx(Suspense, { children: node }) : node;
+}
+export { DynamicCodeBlock };

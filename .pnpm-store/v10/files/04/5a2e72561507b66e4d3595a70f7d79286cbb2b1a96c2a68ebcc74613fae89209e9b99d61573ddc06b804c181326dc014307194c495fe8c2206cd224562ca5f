@@ -1,0 +1,55 @@
+import { useCallback } from "react";
+import { n as useSearch } from "../../use-search-D-jfBCCP.js";
+// src/search/client/meilisearch.ts
+async function searchMeilisearch(options, query) {
+	const { client, indexName, tag, locale } = options;
+	if (query.trim().length === 0) return [];
+	const filter = [];
+	if (locale) filter.push(`locale = ${JSON.stringify(locale)}`);
+	for (const item of typeof tag === "string" ? [tag] : tag ?? []) filter.push(`tag = ${JSON.stringify(item)}`);
+	const { hits } = await client.index(indexName).search(query, {
+		filter,
+		limit: 20
+	});
+	const groups = /* @__PURE__ */ new Map();
+	for (const hit of hits) {
+		let group = groups.get(hit.url);
+		if (!group) {
+			group = [{
+				id: hit.url,
+				type: "page",
+				content: hit.title,
+				breadcrumbs: hit.breadcrumbs,
+				url: hit.url
+			}];
+			groups.set(hit.url, group);
+		}
+		if (hit.type === "page") continue;
+		group.push({
+			id: hit.id.toString(),
+			type: hit.type,
+			content: hit.content,
+			url: hit.heading ? `${hit.url}#${hit.heading}` : hit.url,
+			table: hit.table
+		});
+	}
+	const results = [];
+	for (const group of groups.values()) results.push(...group);
+	return results;
+}
+function useMeilisearch({ client, indexName, locale, tag, ...rest }) {
+	const tags = tag?.length ? JSON.stringify(tag) : void 0;
+	const run = useCallback((query) => searchMeilisearch({
+		client,
+		indexName,
+		locale,
+		tag: tags && JSON.parse(tags)
+	}, query), [
+		client,
+		indexName,
+		locale,
+		tags
+	]);
+	return useSearch(run, rest);
+}
+export { useMeilisearch };

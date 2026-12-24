@@ -1,0 +1,14 @@
+import { Plugin } from "fumadocs-core/framework/plugin";
+import { LoaderConfig, Page } from "fumadocs-core/source";
+import { MDXComponents } from "mdx/types";
+export interface MdxPluginOptions<P extends Page = Page> {
+  /**
+   * MDX components of the page body and its processed Markdown, or a function returning those of a page; relative links in
+   * `a` resolve to the URLs of their pages
+   */
+  components?: MDXComponents | ((page: P) => MDXComponents);
+}
+/**
+ * Render the pages of Fumadocs MDX collections: their body, Markdown, table of contents, structured data and dates.
+ */
+export default function mdxPlugin<Config extends LoaderConfig = LoaderConfig>({ components: componentsOption }?: MdxPluginOptions<Config['page']>): Plugin<Config>;

@@ -1,0 +1,3 @@
+import type { AnyZBSearch, WhereCondition } from '../types.js';
+import type { InternalDocumentID } from './internal-document-id-store.js';
+export declare function getWhereFiltersIDs<T extends AnyZBSearch>(zbsearch: T, where: Partial<WhereCondition<T['schema']>>, language: string | undefined): Set<InternalDocumentID>;

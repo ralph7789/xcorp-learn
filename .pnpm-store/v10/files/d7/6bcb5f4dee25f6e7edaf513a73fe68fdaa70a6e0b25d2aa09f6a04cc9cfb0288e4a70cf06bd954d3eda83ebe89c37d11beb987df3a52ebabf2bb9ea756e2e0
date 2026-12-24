@@ -1,0 +1,14 @@
+import { r as CoreOptions } from "../core-Cm36WOux.js";
+import { t as MacroPluginOption } from "../options-aTvMSrKg.js";
+import { RolldownPlugin } from "rolldown";
+export interface PluginOptions extends Pick<CoreOptions, 'configPath' | 'outDir' | 'plugins'> {
+  /**
+   * Configure the macro API (`fumadocs-mdx/macro`), or `false` to disable it.
+   */
+  macro?: MacroPluginOption;
+  /**
+   * Re-evaluate macro modules when they're updated, for long-running processes like watch mode.
+   */
+  dev?: boolean;
+}
+export default function mdx(config?: Record<string, unknown> | Promise<Record<string, unknown>>, options?: PluginOptions): Promise<RolldownPlugin[]>;

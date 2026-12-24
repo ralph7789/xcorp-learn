@@ -1,0 +1,140 @@
+import * as path from "node:path";
+import { rmSync } from "node:fs";
+import { n as _Defaults } from "../env-BGJ8IGDD.js";
+import { i as metaLoaderQueryGlob, n as metaLoaderFileGlob, t as mdxLoaderGlob } from "../loaders-BY_GqldK.js";
+import { n as getEvaluatorOptions } from "../evaluate-9RQ72jFa.js";
+import { i as resolveMacroOptions, r as createMacroMatcher } from "../options-DrblnqVF.js";
+// src/next/index.ts
+const defaultPageExtensions = [
+	"mdx",
+	"md",
+	"jsx",
+	"js",
+	"tsx",
+	"ts"
+];
+function createMDX(options = {}) {
+	const isDev = process.env.NODE_ENV === "development";
+	const macro = resolveMacroOptions(options.macro);
+	return (nextConfig = {}) => {
+		const sharedDir = path.resolve(nextConfig.distDir ?? ".next", "fumadocs-mdx");
+		const clear = () => rmSync(sharedDir, {
+			recursive: true,
+			force: true
+		});
+		clear();
+		process.once("exit", clear);
+		const onLoaderOptions = (type) => ({
+			...getEvaluatorOptions(nextConfig),
+			type,
+			configPath: path.resolve(options.configPath ?? _Defaults.configPath),
+			outDir: path.resolve(options.outDir ?? _Defaults.outDir),
+			isDev,
+			macro: macro !== void 0
+		});
+		const turbopackLoaderOptions = {
+			...onLoaderOptions("turbopack"),
+			sharedDir
+		};
+		/** a collection compiles to its client for the browser, see the macro loader */
+		const macroRule = (browser) => ({
+			condition: { all: [
+				{ not: "foreign" },
+				{ content: /['"]fumadocs-mdx\/macro['"]/ },
+				browser ? "browser" : { not: "browser" }
+			] },
+			loaders: [{
+				loader: "fumadocs-mdx/webpack/macro",
+				options: {
+					...turbopackLoaderOptions,
+					browser
+				}
+			}]
+		});
+		const turbopack = {
+			...nextConfig.turbopack,
+			rules: {
+				...nextConfig.turbopack?.rules,
+				...macro ? Object.fromEntries(macro.include.map((pattern) => [pattern, [macroRule(true), macroRule(false)]])) : void 0,
+				"*.{md,mdx}": {
+					loaders: [{
+						loader: "fumadocs-mdx/webpack/mdx",
+						options: turbopackLoaderOptions
+					}],
+					as: "*.js"
+				},
+				"*.json": {
+					condition: { query: metaLoaderQueryGlob },
+					loaders: [{
+						loader: "fumadocs-mdx/webpack/meta",
+						options: turbopackLoaderOptions
+					}],
+					as: "*.js"
+				},
+				"*.yaml": {
+					condition: { query: metaLoaderQueryGlob },
+					loaders: [{
+						loader: "fumadocs-mdx/webpack/meta",
+						options: turbopackLoaderOptions
+					}],
+					as: "*.js"
+				},
+				"*.{js,ts,jsx,tsx}": {
+					condition: { all: [
+						{ query: metaLoaderQueryGlob },
+						{ path: metaLoaderFileGlob },
+						{ not: { path: /\.(json|yaml)\.js$/ } }
+					] },
+					loaders: [{
+						loader: "fumadocs-mdx/webpack/meta",
+						options: turbopackLoaderOptions
+					}],
+					as: "*.js"
+				}
+			}
+		};
+		return {
+			...nextConfig,
+			turbopack,
+			pageExtensions: nextConfig.pageExtensions ?? defaultPageExtensions,
+			webpack: (config, options) => {
+				config.resolve ||= {};
+				config.module ||= {};
+				config.module.rules ||= [];
+				const loaderOptions = onLoaderOptions("webpack");
+				if (macro) {
+					const matcher = createMacroMatcher(process.cwd(), macro);
+					config.module.rules.push({
+						test: matcher,
+						enforce: "pre",
+						use: [{
+							loader: "fumadocs-mdx/webpack/macro",
+							options: {
+								...loaderOptions,
+								browser: !options.isServer
+							}
+						}]
+					});
+				}
+				config.module.rules.push({
+					test: mdxLoaderGlob,
+					use: [options.defaultLoaders.babel, {
+						loader: "fumadocs-mdx/webpack/mdx",
+						options: loaderOptions
+					}]
+				}, {
+					test: metaLoaderFileGlob,
+					resourceQuery: metaLoaderQueryGlob,
+					enforce: "pre",
+					use: [{
+						loader: "fumadocs-mdx/webpack/meta",
+						options: loaderOptions
+					}]
+				});
+				config.plugins ||= [];
+				return nextConfig.webpack?.(config, options) ?? config;
+			}
+		};
+	};
+}
+export { createMDX };

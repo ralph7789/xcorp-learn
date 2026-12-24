@@ -1,0 +1,61 @@
+"use client";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/render/use-merged-refs.js
+/*!
+* Adapted from Base UI (@base-ui/utils), MIT licensed.
+* Copyright (c) 2019 Material-UI SAS — see THIRD-PARTY-NOTICES.md.
+*/
+function useMergedRefs(a, b, c) {
+	const forkRef = useLazyRef(createForkRef).current;
+	if (forkRef.refs[0] !== a || forkRef.refs[1] !== b || forkRef.refs[2] !== c) update(forkRef, [
+		a,
+		b,
+		c
+	]);
+	return forkRef.callback;
+}
+function createForkRef() {
+	return {
+		callback: null,
+		cleanup: null,
+		refs: []
+	};
+}
+function update(forkRef, refs) {
+	forkRef.refs = refs;
+	if (refs.every((ref) => ref == null)) {
+		forkRef.callback = null;
+		return;
+	}
+	forkRef.callback = (instance) => {
+		if (forkRef.cleanup) {
+			forkRef.cleanup();
+			forkRef.cleanup = null;
+		}
+		if (instance == null) return;
+		const cleanups = refs.map(() => null);
+		refs.forEach((ref, i) => {
+			if (ref == null) return;
+			if (typeof ref === "function") {
+				const returned = ref(instance);
+				if (typeof returned === "function") cleanups[i] = returned;
+			} else ref.current = instance;
+		});
+		forkRef.cleanup = () => {
+			refs.forEach((ref, i) => {
+				if (ref == null) return;
+				if (typeof ref === "function") {
+					const cleanup = cleanups[i];
+					if (cleanup) cleanup();
+					else ref(null);
+				} else ref.current = null;
+			});
+		};
+	};
+}
+function useLazyRef(init) {
+	const ref = React.useRef(null);
+	if (ref.current === null) ref.current = init();
+	return ref;
+}
+export { useMergedRefs };

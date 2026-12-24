@@ -1,0 +1,39 @@
+import { Program } from "@oxc-project/types";
+export type Lang = 'js' | 'jsx' | 'ts' | 'tsx';
+/** A symbol declared in the module scope, like an import or a top-level variable. */
+export interface ModuleSymbol {
+  name: string;
+  /** offsets of the identifiers that declare it, more than one for merged declarations */
+  declarations: number[];
+  /** offsets of the identifiers that read or write its value, references in types are left out */
+  references: number[];
+}
+/** A syntax error in the code, or syntax that `stripTypes()` cannot remove. */
+export declare class ParseError extends SyntaxError {
+  /** the UTF-16 offset of the error */
+  pos: number;
+  constructor(message: string, pos: number);
+}
+/**
+ * Parse a module into ESTree, TS-ESTree for TypeScript.
+ * Its offsets in `start`, `end` and `range` are UTF-16, like JavaScript strings.
+ *
+ * @throws {ParseError} on invalid code
+ */
+export declare function parse(code: string, lang: Lang): Program;
+/**
+ * Parse a module like `parse()`, with the symbols of its module scope.
+ *
+ * @throws {ParseError} on invalid code
+ */
+export declare function analyze(code: string, lang: Lang): {
+  program: Program;
+  symbols: ModuleSymbol[];
+};
+/**
+ * Remove TypeScript syntax and keep everything else as written, including comments, blank lines and quotes.
+ * Imports that only types use are removed.
+ *
+ * @throws {ParseError} on invalid code, and on enums, namespaces with values, parameter properties, `import =` and `export =`
+ */
+export declare function stripTypes(code: string, lang: 'ts' | 'tsx'): string;

@@ -1,0 +1,442 @@
+"use client";
+import { flushSync } from "react-dom";
+import { isAndroidBlinkSnapshotRoot } from "./is-android-blink.js";
+import { isFirefox } from "./is-firefox.js";
+import { afterNextRenderFrame, shouldYieldBeforeCapture } from "./vt-capture-yield.js";
+import { acquireVtInputGuard } from "./vt-input-guard.js";
+import { maybeUpgradeToCompositedMorph, prewarmCompositedCssSheet } from "./vt-composited-morph.js";
+import { isViewTransitionPreset } from "./vt-timing.js";
+import { pageNeedsNameIsolation } from "./vt-name-isolation.js";
+import { findDestinationMorphTarget, findItemMorphTarget, findTriggerMorphTarget } from "./morph-target.js";
+import { VIEW_TRANSITION_NAME } from "./vt-constants.js";
+import { LightboxDocumentDataAttributes, LightboxSlideDataAttributes } from "./lightbox-data-attributes.js";
+import { resolveScrollTriggerOption, scrollTriggerEl } from "./scroll-trigger.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/use-view-transition-morph.js
+function startViewTransition(callback) {
+	return document.startViewTransition(callback);
+}
+const SNAPSHOT_ROOT_STABLE_FRAMES = 8;
+const SNAPSHOT_ROOT_SETTLE_MAX_MS = 1e3;
+function readSnapshotRoot() {
+	const vv = typeof window !== "undefined" ? window.visualViewport : null;
+	return {
+		innerW: window.innerWidth,
+		innerH: window.innerHeight,
+		vvH: vv?.height ?? null,
+		scrollX: Math.round(window.scrollX),
+		scrollY: Math.round(window.scrollY)
+	};
+}
+function snapshotRootKey(snap) {
+	return `${snap.innerW}x${snap.innerH}|vv:${snap.vvH ?? "n"}|s:${snap.scrollX},${snap.scrollY}`;
+}
+function layoutMatchesVisualViewport(snap) {
+	if (snap.vvH == null) return true;
+	return Math.abs(snap.innerH - snap.vvH) <= 1;
+}
+function waitForStableSnapshotRoot() {
+	if (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) return Promise.resolve();
+	return new Promise((resolve) => {
+		const t0 = performance.now();
+		let lastKey = snapshotRootKey(readSnapshotRoot());
+		let stable = 0;
+		const tick = () => {
+			const snap = readSnapshotRoot();
+			const key = snapshotRootKey(snap);
+			const aligned = layoutMatchesVisualViewport(snap);
+			const elapsed = performance.now() - t0;
+			if (key === lastKey && aligned) stable += 1;
+			else {
+				lastKey = key;
+				stable = 0;
+			}
+			if (stable >= SNAPSHOT_ROOT_STABLE_FRAMES || elapsed >= SNAPSHOT_ROOT_SETTLE_MAX_MS && aligned || elapsed >= SNAPSHOT_ROOT_SETTLE_MAX_MS * 1.5) {
+				resolve();
+				return;
+			}
+			requestAnimationFrame(tick);
+		};
+		requestAnimationFrame(tick);
+	});
+}
+function shouldWaitForSnapshotRootSettle() {
+	if (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) return false;
+	return isAndroidBlinkSnapshotRoot();
+}
+function waitForImageDecode(target, maxWait = 200) {
+	if (!target) return Promise.resolve();
+	const img = target.tagName === "IMG" ? target : target.querySelector("img");
+	if (!img || !("decode" in img)) return Promise.resolve();
+	if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+	return new Promise((resolve) => {
+		let settled = false;
+		const settle = () => {
+			if (settled) return;
+			settled = true;
+			resolve();
+		};
+		img.decode().then(settle, settle);
+		setTimeout(settle, maxWait);
+	});
+}
+function getPendingDecodeImage(target) {
+	if (!target) return null;
+	const img = target.tagName === "IMG" ? target : target.querySelector("img");
+	if (!img || !("decode" in img)) return null;
+	if (img.complete && img.naturalWidth > 0) return null;
+	return img;
+}
+function isMorphTargetSizeResolvable(target) {
+	if (!target) return false;
+	const rect = target.getBoundingClientRect();
+	return rect.width > 0 && rect.height > 0;
+}
+const warnedUnwiredItems = process.env.NODE_ENV !== "production" ? /* @__PURE__ */ new WeakSet() : null;
+const warnedCollapsedMedia = process.env.NODE_ENV !== "production" ? /* @__PURE__ */ new WeakSet() : null;
+function warnUnwiredItemMorph(itemEl, target) {
+	if (!warnedUnwiredItems || target !== itemEl || warnedUnwiredItems.has(itemEl)) return;
+	warnedUnwiredItems.add(itemEl);
+	console.warn("[ramka] Lightbox.Item is morphing into its own element (the full <Lightbox.Item> box) because no morph target was designated. Wrap the destination media in <Lightbox.Media> (recommended), or attach `imageRef` / `morphRef` on Lightbox.Item so the trigger morphs into the media instead.", itemEl);
+}
+function warnCollapsedMediaMorph(target) {
+	if (!warnedCollapsedMedia || !target) return;
+	const media = target.hasAttribute("data-ramka-media") ? target : target.closest("[data-ramka-media]");
+	if (!media || warnedCollapsedMedia.has(media)) return;
+	if (isMorphTargetSizeResolvable(target)) return;
+	warnedCollapsedMedia.add(media);
+	console.warn("[ramka] Lightbox.Media morph target has no resolvable size (0×0). Pass `width`/`height` on Media (or HTML width/height on the child <img>) and nest Media under Lightbox.Zoom (a size container) so the fit-box can resolve. Falling back to a root crossfade.", media);
+}
+function shouldUseCrossfade(mode, phase) {
+	if (mode === "both") return true;
+	if (phase === "opening") return mode === "open";
+	return mode === "close";
+}
+function splitCssList(value) {
+	const tokens = [];
+	let current = "";
+	let depth = 0;
+	for (const ch of value) {
+		if (ch === "(") depth += 1;
+		else if (ch === ")") depth = Math.max(0, depth - 1);
+		if (/\s/.test(ch) && depth === 0) {
+			if (current) tokens.push(current);
+			current = "";
+			continue;
+		}
+		current += ch;
+	}
+	if (current) tokens.push(current);
+	return tokens;
+}
+const NON_FINITE_RADIUS_PX = 1e9;
+function borderRadiusTokenToPx(token, el, percentBasis) {
+	const t = token.trim().toLowerCase();
+	if (!t) return 0;
+	if (/infinity/i.test(t)) return NON_FINITE_RADIUS_PX;
+	if (t.endsWith("%")) {
+		const pct = Number.parseFloat(t);
+		if (!Number.isFinite(pct)) return NON_FINITE_RADIUS_PX;
+		return Math.max(0, percentBasis * pct / 100);
+	}
+	const n = Number.parseFloat(t);
+	if (!Number.isFinite(n)) return NON_FINITE_RADIUS_PX;
+	if (t.endsWith("rem")) {
+		const rootFs = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+		return Math.max(0, n * rootFs);
+	}
+	if (t.endsWith("em")) {
+		const fs = Number.parseFloat(getComputedStyle(el).fontSize) || 16;
+		return Math.max(0, n * fs);
+	}
+	return Math.max(0, n);
+}
+function roundRadiusPx(v) {
+	return Math.round(v * 100) / 100;
+}
+function resolveMorphBorderRadius(el) {
+	const raw = getComputedStyle(el).borderRadius.trim();
+	if (!raw) return "0px";
+	const { width, height } = el.getBoundingClientRect();
+	if (!(width > 0 && height > 0)) return "0px";
+	const tokens = splitCssList(raw.split("/")[0].trim());
+	if (tokens.length === 0) return "0px";
+	const [a, b = a, c = a, d = b] = tokens;
+	const [tl, tr, br, bl] = [
+		a,
+		b,
+		c,
+		d
+	].map((token) => borderRadiusTokenToPx(token, el, width));
+	const f = Math.min(1, width / (tl + tr), width / (bl + br), height / (tr + br), height / (tl + bl));
+	const [utl, utr, ubr, ubl] = [
+		tl,
+		tr,
+		br,
+		bl
+	].map((r) => roundRadiusPx(r * f));
+	let list;
+	if (ubl === utr) {
+		if (ubr === utl) list = utr === utl ? [utl] : [utl, utr];
+		else list = [
+			utl,
+			utr,
+			ubr
+		];
+	} else list = [
+		utl,
+		utr,
+		ubr,
+		ubl
+	];
+	return list.map((v) => `${v}px`).join(" ");
+}
+function promoteVtMotionTokens(docEl, preset) {
+	docEl.setAttribute(LightboxDocumentDataAttributes.viewTransitionPreset, isViewTransitionPreset(preset) ? preset : "default");
+}
+const FULL_BLEED_EPS_PX = .5;
+const FIREFOX_FULL_BLEED_CAPTURE_INSET_PX = 1;
+function getFullBleedAxes(el) {
+	const w = el.offsetWidth;
+	const h = el.offsetHeight;
+	if (!(w > 0 && h > 0)) return {
+		horizontal: false,
+		vertical: false
+	};
+	const viewportW = document.documentElement.clientWidth;
+	const viewportH = document.documentElement.clientHeight;
+	return {
+		horizontal: w >= viewportW - FULL_BLEED_EPS_PX,
+		vertical: h >= viewportH - FULL_BLEED_EPS_PX
+	};
+}
+function applyFirefoxFullBleedCaptureInset(morphTarget) {
+	if (!isFirefox()) return null;
+	const axes = getFullBleedAxes(morphTarget);
+	if (!axes.horizontal && !axes.vertical) return null;
+	const slide = morphTarget.closest(`[${LightboxSlideDataAttributes.slide}]`) ?? morphTarget;
+	const prevPaddingLeft = slide.style.paddingLeft;
+	const prevPaddingRight = slide.style.paddingRight;
+	const prevPaddingTop = slide.style.paddingTop;
+	const prevPaddingBottom = slide.style.paddingBottom;
+	const cs = getComputedStyle(slide);
+	const inset = FIREFOX_FULL_BLEED_CAPTURE_INSET_PX;
+	if (axes.horizontal) {
+		slide.style.paddingLeft = `${(parseFloat(cs.paddingLeft) || 0) + inset}px`;
+		slide.style.paddingRight = `${(parseFloat(cs.paddingRight) || 0) + inset}px`;
+	}
+	if (axes.vertical) {
+		slide.style.paddingTop = `${(parseFloat(cs.paddingTop) || 0) + inset}px`;
+		slide.style.paddingBottom = `${(parseFloat(cs.paddingBottom) || 0) + inset}px`;
+	}
+	morphTarget.offsetWidth;
+	return () => {
+		slide.style.paddingLeft = prevPaddingLeft;
+		slide.style.paddingRight = prevPaddingRight;
+		slide.style.paddingTop = prevPaddingTop;
+		slide.style.paddingBottom = prevPaddingBottom;
+	};
+}
+let morphStateOwner = 0;
+function applyMorphState(docEl, phase, opts) {
+	const needsIsolation = pageNeedsNameIsolation();
+	docEl.setAttribute(LightboxDocumentDataAttributes.viewTransition, phase);
+	promoteVtMotionTokens(docEl, opts.preset);
+	if (opts.useCrossfade) docEl.setAttribute(LightboxDocumentDataAttributes.crossfade, "");
+	if (needsIsolation) docEl.setAttribute(LightboxDocumentDataAttributes.viewTransitionIsolate, "");
+	prewarmCompositedCssSheet();
+	return ++morphStateOwner;
+}
+function setMorphName(el) {
+	el.style.setProperty("view-transition-name", VIEW_TRANSITION_NAME, "important");
+}
+function clearMorphName(el) {
+	el.style.removeProperty("view-transition-name");
+}
+function clearMorphState(docEl, owner) {
+	if (owner !== morphStateOwner) return;
+	docEl.removeAttribute(LightboxDocumentDataAttributes.viewTransition);
+	docEl.removeAttribute(LightboxDocumentDataAttributes.crossfade);
+	docEl.removeAttribute(LightboxDocumentDataAttributes.viewTransitionPreset);
+	docEl.removeAttribute(LightboxDocumentDataAttributes.viewTransitionIsolate);
+}
+function createViewTransitionMorph(getConfig) {
+	const open = async () => {
+		const { decodeMaxWait, onBeforeOpenRef, beforeOpenAbortRef, triggerAt, triggerMorphElementsRef, activeItemElementRef, itemMorphElementsRef, openingTriggerIndexRef, openingTriggerElementRef, closeGenRef, commitPrepare, commitReveal, commitAbortPrepare } = getConfig();
+		const docEl = document.documentElement;
+		const gen = closeGenRef.current;
+		const releaseInputGuard = acquireVtInputGuard("open");
+		const beforeOpenAbort = new AbortController();
+		beforeOpenAbortRef.current = beforeOpenAbort;
+		const triggerIdx = openingTriggerIndexRef.current;
+		const triggerEl = openingTriggerElementRef.current ?? triggerAt(triggerIdx)?.element;
+		const triggerTarget = triggerEl ? findTriggerMorphTarget(triggerEl, triggerMorphElementsRef.current) : null;
+		const useCrossfade = shouldUseCrossfade(triggerEl?.dataset.crossfade, "opening");
+		const fromRadius = triggerTarget ? resolveMorphBorderRadius(triggerTarget) : null;
+		flushSync(commitPrepare);
+		let waitedSinceMount = false;
+		if (decodeMaxWait > 0) {
+			const pendingItemEl = activeItemElementRef.current;
+			const pendingItemTarget = pendingItemEl ? findItemMorphTarget(pendingItemEl, itemMorphElementsRef.current) : null;
+			if (getPendingDecodeImage(pendingItemTarget)) {
+				await waitForImageDecode(pendingItemTarget, decodeMaxWait);
+				waitedSinceMount = true;
+				if (getConfig().closeGenRef.current !== gen) {
+					if (beforeOpenAbortRef.current === beforeOpenAbort) beforeOpenAbortRef.current = null;
+					releaseInputGuard();
+					return;
+				}
+			}
+		}
+		const onBeforeOpen = onBeforeOpenRef.current;
+		if (onBeforeOpen) {
+			const pendingItemEl = activeItemElementRef.current;
+			const destination = findDestinationMorphTarget(pendingItemEl, itemMorphElementsRef.current, getConfig().destinationMorphElementRef.current);
+			try {
+				await onBeforeOpen({
+					destination,
+					signal: beforeOpenAbort.signal
+				});
+				waitedSinceMount = true;
+			} catch {
+				if (beforeOpenAbortRef.current === beforeOpenAbort) beforeOpenAbortRef.current = null;
+				if (getConfig().closeGenRef.current === gen) flushSync(commitAbortPrepare);
+				releaseInputGuard();
+				return;
+			}
+			if (beforeOpenAbortRef.current === beforeOpenAbort) beforeOpenAbortRef.current = null;
+			if (getConfig().closeGenRef.current !== gen) {
+				releaseInputGuard();
+				return;
+			}
+			if (beforeOpenAbort.signal.aborted) {
+				flushSync(commitAbortPrepare);
+				releaseInputGuard();
+				return;
+			}
+		} else if (beforeOpenAbortRef.current === beforeOpenAbort) beforeOpenAbortRef.current = null;
+		if (shouldWaitForSnapshotRootSettle()) {
+			await waitForStableSnapshotRoot();
+			waitedSinceMount = true;
+			if (getConfig().closeGenRef.current !== gen) {
+				releaseInputGuard();
+				return;
+			}
+		}
+		if (shouldYieldBeforeCapture()) {
+			await afterNextRenderFrame(waitedSinceMount ? 1 : 2);
+			if (getConfig().closeGenRef.current !== gen) {
+				releaseInputGuard();
+				return;
+			}
+		}
+		const itemElPrep = activeItemElementRef.current;
+		const itemTargetPrep = findDestinationMorphTarget(itemElPrep, itemMorphElementsRef.current, getConfig().destinationMorphElementRef.current);
+		const canMorph = !!triggerTarget && isMorphTargetSizeResolvable(itemTargetPrep);
+		if (canMorph && itemElPrep && itemTargetPrep === itemElPrep) warnUnwiredItemMorph(itemElPrep, itemTargetPrep);
+		if (!canMorph) warnCollapsedMediaMorph(itemTargetPrep);
+		const toRadius = canMorph ? resolveMorphBorderRadius(itemTargetPrep) : null;
+		const morphStateToken = applyMorphState(docEl, "opening", {
+			useCrossfade: canMorph ? useCrossfade : true,
+			preset: getConfig().transitionPreset
+		});
+		if (canMorph) setMorphName(triggerTarget);
+		let restoreFirefoxCaptureInset = null;
+		const transition = startViewTransition(() => {
+			if (canMorph) clearMorphName(triggerTarget);
+			flushSync(commitReveal);
+			const itemEl = activeItemElementRef.current;
+			if (canMorph) {
+				const itemTarget = findDestinationMorphTarget(itemEl, itemMorphElementsRef.current, getConfig().destinationMorphElementRef.current);
+				if (itemTarget) {
+					setMorphName(itemTarget);
+					restoreFirefoxCaptureInset = applyFirefoxFullBleedCaptureInset(itemTarget);
+				}
+			}
+			if (itemEl) itemEl.setAttribute("data-skip-fade", "");
+		});
+		if (canMorph) maybeUpgradeToCompositedMorph(transition, {
+			from: fromRadius,
+			to: toRadius
+		}, triggerTarget);
+		transition.finished.finally(() => {
+			releaseInputGuard();
+			restoreFirefoxCaptureInset?.();
+			restoreFirefoxCaptureInset = null;
+			if (getConfig().closeGenRef.current !== gen) return;
+			const cfg = getConfig();
+			const itemEl = cfg.activeItemElementRef.current;
+			const itemTarget = findDestinationMorphTarget(itemEl, cfg.itemMorphElementsRef.current, cfg.destinationMorphElementRef.current);
+			if (itemTarget) clearMorphName(itemTarget);
+			clearMorphState(docEl, morphStateToken);
+			cfg.scrollTriggerOnOpenComplete();
+			cfg.onOpenComplete();
+		});
+	};
+	const close = () => {
+		const gen = getConfig().closeGenRef.current;
+		const releaseInputGuard = acquireVtInputGuard("close");
+		if (shouldYieldBeforeCapture()) {
+			requestAnimationFrame(() => {
+				if (getConfig().closeGenRef.current !== gen) {
+					releaseInputGuard();
+					return;
+				}
+				runClose(gen, releaseInputGuard);
+			});
+			return;
+		}
+		runClose(gen, releaseInputGuard);
+	};
+	const runClose = (gen, releaseInputGuard) => {
+		const { scrollTriggerIntoView, triggerAt, resolveCloseTriggerIndex, triggerMorphElementsRef, activeItemElementRef, itemMorphElementsRef, destinationMorphElementRef, commitClose } = getConfig();
+		const docEl = document.documentElement;
+		const itemEl = activeItemElementRef.current;
+		const itemTarget = findDestinationMorphTarget(itemEl, itemMorphElementsRef.current, destinationMorphElementRef.current);
+		const trigger = triggerAt(resolveCloseTriggerIndex());
+		const triggerEl = trigger?.element;
+		const triggerTarget = triggerEl ? findTriggerMorphTarget(triggerEl, triggerMorphElementsRef.current) : null;
+		const canMorph = !!triggerTarget && !!itemTarget;
+		const useCrossfade = canMorph ? trigger?.standIn || shouldUseCrossfade(triggerEl?.dataset.crossfade, "closing") : true;
+		const fromRadius = canMorph ? resolveMorphBorderRadius(itemTarget) : null;
+		const toRadius = canMorph ? resolveMorphBorderRadius(triggerTarget) : null;
+		const morphStateToken = applyMorphState(docEl, "closing", {
+			useCrossfade,
+			preset: getConfig().transitionPreset
+		});
+		if (isFirefox()) {
+			const activeZoom = getConfig().activeZoomRef.current;
+			if (activeZoom && activeZoom.getZoom() > 1) activeZoom.reset(true);
+		}
+		let restoreFirefoxCaptureInset = null;
+		if (canMorph) {
+			restoreFirefoxCaptureInset = applyFirefoxFullBleedCaptureInset(itemTarget);
+			setMorphName(itemTarget);
+		}
+		const transition = startViewTransition(() => {
+			restoreFirefoxCaptureInset?.();
+			restoreFirefoxCaptureInset = null;
+			if (canMorph) clearMorphName(itemTarget);
+			flushSync(commitClose);
+			const closeScroll = resolveScrollTriggerOption(scrollTriggerIntoView, "onClose");
+			if (closeScroll) scrollTriggerEl(triggerEl, closeScroll);
+			if (canMorph) setMorphName(triggerTarget);
+		});
+		if (canMorph) maybeUpgradeToCompositedMorph(transition, {
+			from: fromRadius,
+			to: toRadius
+		}, triggerTarget);
+		transition.finished.finally(() => {
+			releaseInputGuard();
+			restoreFirefoxCaptureInset?.();
+			restoreFirefoxCaptureInset = null;
+			if (canMorph) clearMorphName(triggerTarget);
+			clearMorphState(docEl, morphStateToken);
+			if (getConfig().closeGenRef.current === gen) getConfig().onCloseComplete(triggerEl);
+		});
+	};
+	return {
+		open,
+		close
+	};
+}
+export { applyFirefoxFullBleedCaptureInset, createViewTransitionMorph, getFullBleedAxes, resolveMorphBorderRadius, resolveScrollTriggerOption, scrollTriggerEl, shouldUseCrossfade, startViewTransition, waitForImageDecode };

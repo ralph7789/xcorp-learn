@@ -1,0 +1,2 @@
+import { n as remarkImage, t as RemarkImageOptions } from "../remark-image-Uw30JbTx.js";
+export { RemarkImageOptions, remarkImage };

@@ -1,0 +1,67 @@
+import { ShikiTransformer } from "@shikijs/types";
+import { CodeToTokensBaseOptions, HighlighterOptions, Theme, ThemeFamily } from "@pierre/highlights/core";
+import { ReactNode } from "react";
+import { Root } from "hast";
+import { t as Components } from "./hast-to-jsx-HWM6KMnD.js";
+/**
+ * A syntax highlighter, like Highlights.
+ */
+interface Highlighter {
+  /** Load what highlighting the languages needs, for highlighters loading it on demand. Unsupported languages are highlighted as plain text. */
+  loadLanguage?: (...langs: string[]) => Promise<void>;
+  /** Highlight code into `pre > code > span.line`, with `meta` added to `<pre>`. */
+  codeToHast: (code: string, options: HighlightCodeOptions) => Root;
+}
+interface HighlightCodeOptions {
+  lang: string;
+  /**
+   * `inline` renders the content of `<code>` only.
+   *
+   * @defaultValue 'classic'
+   */
+  structure?: 'classic' | 'inline';
+  /** Attributes of the code block, like its title. */
+  meta?: Record<string, unknown>;
+}
+type HighlightHastOptions = HighlightCodeOptions & HighlightsOptions & {
+  /** Highlight with your own highlighter; `HighlightsOptions` are ignored when passed. */
+  highlighter?: Highlighter;
+};
+type HighlightOptions = HighlightHastOptions & {
+  components?: Partial<Components>;
+};
+declare function highlightHast(code: string, { lang, structure, meta, highlighter, ...options }: HighlightHastOptions): Promise<Root>;
+declare function highlight(code: string, { components, ...options }: HighlightOptions): Promise<ReactNode>;
+type ThemeInput = Theme | ThemeFamily | (string & {});
+/**
+ * The options of `codeToTokens()` in Highlights. Fumadocs UI expects the defaults: GitHub Light and GitHub Dark in
+ * CSS variables (`defaultColor: false`) with the prefix `--shiki-`.
+ */
+type HighlightsOptions = Omit<CodeToTokensBaseOptions, 'lang'> & Partial<Pick<HighlighterOptions, 'langs'>> & {
+  /**
+   * Themes by key, like `{ light, dark }`, or theme names from `@pierre/highlights/themes` like
+   * `github-light`. Fumadocs UI shows them with CSS variables like `--shiki-light`.
+   *
+   * @defaultValue GitHub Light and GitHub Dark
+   */
+  themes?: Record<string, ThemeInput>;
+  /** One theme in place of `themes`, its colors are inline. */
+  theme?: ThemeInput;
+  /**
+   * Shiki transformers, run on the tokens of Highlights as a compatibility layer.
+   */
+  transformers?: ShikiTransformer[];
+};
+interface HighlightsHighlighter extends Required<Highlighter> {
+  /** Create a highlighter with `options` in place of its own, like Shiki transformers for one pipeline. */
+  override: (options: HighlightsOptions) => HighlightsHighlighter;
+}
+/**
+ * A highlighter using `@pierre/highlights`, `loadLanguage()` loads the languages. Code in other languages is
+ * highlighted as plain text.
+ *
+ * The options go to Highlights. By default, GitHub Light and GitHub Dark color the tokens with CSS variables like
+ * `--shiki-light`, as Fumadocs UI expects.
+ */
+declare function createHighlights(highlightsOptions?: HighlightsOptions): HighlightsHighlighter;
+export { HighlightHastOptions as a, highlight as c, HighlightCodeOptions as i, highlightHast as l, HighlightsOptions as n, HighlightOptions as o, createHighlights as r, Highlighter as s, HighlightsHighlighter as t };

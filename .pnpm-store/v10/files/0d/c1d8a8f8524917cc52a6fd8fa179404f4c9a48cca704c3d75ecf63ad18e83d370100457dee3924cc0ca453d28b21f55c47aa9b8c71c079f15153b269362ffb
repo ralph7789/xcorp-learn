@@ -1,0 +1,120 @@
+import type { InsertOptions } from '../methods/insert.js';
+import { AVLTree } from '../trees/avl.js';
+import { BKDTree } from '../trees/bkd.js';
+import { BoolNode } from '../trees/bool.js';
+import { FlatTree } from '../trees/flat.js';
+import { FindResult, RadixTree } from '../trees/radix.js';
+import { FrozenSegment } from '../trees/frozen.js';
+import { VectorType } from '../trees/vector.js';
+import type { AnyIndexStore, AnyZBSearch, BM25Params, IIndex, SearchableType, SearchableValue, SuggestionDocumentMatch, SuggestionQueryToken, Tokenizer, TokenScore, TopKRequest, WhereCondition } from '../types.js';
+import { DocumentID, InternalDocumentID, InternalDocumentIDStore } from './internal-document-id-store.js';
+export type FrequencyMap = {
+    [property: string]: {
+        [documentID: InternalDocumentID]: {
+            [token: string]: number;
+        } | undefined;
+    };
+};
+export type TreeType = 'AVL' | 'Radix' | 'Bool' | 'Flat' | 'BKD';
+export type TTree<T = TreeType, N = unknown> = {
+    type: T;
+    node: N;
+    isArray: boolean;
+};
+export type Tree = TTree<'Radix', RadixTree> | TTree<'AVL', AVLTree<number, InternalDocumentID>> | TTree<'Bool', BoolNode<InternalDocumentID>> | TTree<'Flat', FlatTree> | TTree<'BKD', BKDTree>;
+/**
+ * The distinct terms of the `string[]` values that are not in the documents store, so that they can be removed from
+ * the radix tree. Terms are kept once per property, in `terms`, and each document lists the IDs of its terms.
+ */
+export interface UnstoredTerms {
+    terms: string[];
+    termIds: Map<string, number>;
+    docs: Record<InternalDocumentID, Uint32Array>;
+}
+export type SerializedUnstoredTerms = {
+    terms: string[];
+    docs: Record<InternalDocumentID, number[]>;
+};
+export interface Index extends AnyIndexStore {
+    sharedInternalDocumentStore: InternalDocumentIDStore;
+    indexes: Record<string, Tree>;
+    searchableProperties: string[];
+    searchablePropertiesWithTypes: Record<string, SearchableType>;
+    frequencies: FrequencyMap;
+    tokenOccurrences: Record<string, Record<string, number>>;
+    avgFieldLength: Record<string, number>;
+    fieldLengths: Record<string, Record<InternalDocumentID, number | undefined>>;
+    unstoredValues: Record<string, Record<InternalDocumentID, SearchableValue>>;
+    unstoredTerms: Record<string, UnstoredTerms>;
+    frozen?: Record<string, FrozenSegment[]>;
+}
+/**
+ * Corpus statistics that BM25 scoring reads in place of the ones derived from the index itself. A database that holds
+ * only a part of a larger corpus (one shard of a sharded index) scores its documents exactly as the whole corpus would
+ * when it is given the whole corpus' statistics: the number of documents, the average length of each field and the
+ * document frequency of each term.
+ */
+export interface CorpusStatistics {
+    /** Number of documents in the whole corpus. */
+    docsCount: number;
+    /** Average field length (in tokens) of each string property across the whole corpus. */
+    avgFieldLength: Record<string, number | undefined>;
+    /** Number of documents of the whole corpus that contain `term` in `prop`. */
+    documentFrequency(prop: string, term: string): number;
+}
+/**
+ * Makes BM25 scoring of `zbsearch` use `stats` instead of the database's own statistics; `undefined` restores them.
+ * Only the default index component honours it. The object is read at search time, so it can be updated in place.
+ */
+export declare function setCorpusStatistics<T extends AnyZBSearch>(zbsearch: T, stats: CorpusStatistics | undefined): void;
+export declare function getCorpusStatistics<T extends AnyZBSearch>(zbsearch: T): CorpusStatistics | undefined;
+/** Whether a frozen segment of `prop` holds a live copy of the document. */
+export declare function isFrozenDocument(index: Index, prop: string, internalId: InternalDocumentID): boolean;
+/**
+ * The words of `prop` that the radix tree's `find` returns for `term`, `exact` and `tolerance`, frozen segments
+ * included. Without frozen segments, this is the radix tree's own result. With them, each word lists the live
+ * postings of the segments (oldest first) and then those of the radix tree (the mutable tail): the same documents,
+ * in the same order, as the radix tree would hold if nothing had been frozen. The term frequencies of each word,
+ * position by position, go to `tfs` when given (the mutable tail's ones are read from `index.frequencies`).
+ */
+export declare function findWords(index: Index, prop: string, tree: RadixTree, term: string, exact: boolean | undefined, tolerance: number | undefined, tfs?: Record<string, Float64Array>): FindResult;
+export declare function insertDocumentScoreParameters(index: Index, prop: string, id: DocumentID, tokens: string[], docsCount: number, internalId?: InternalDocumentID): InternalDocumentID;
+export declare function insertTokenScoreParameters(index: Index, prop: string, id: DocumentID, tokens: string[], token: string, internalId?: InternalDocumentID): void;
+export declare function insertRadixTokens(index: Index, prop: string, node: RadixTree, id: DocumentID, internalId: InternalDocumentID, tokens: string[], docsCount: number): void;
+export declare function removeDocumentScoreParameters(index: Index, prop: string, id: DocumentID, docsCount: number): void;
+export declare function removeTokenScoreParameters(_index: Index, _prop: string, _token: string): void;
+export declare function create<T extends AnyZBSearch, TSchema extends T['schema']>(zbsearch: T, sharedInternalDocumentStore: T['internalDocumentIDStore'], schema: TSchema, index?: Index, prefix?: string): Index;
+export declare function addSearchablePropertyToIndex<T extends AnyZBSearch>(zbsearch: T, index: Index, path: string, type: SearchableType): void;
+export declare function insert(implementation: IIndex<Index>, index: Index, prop: string, id: DocumentID, internalId: InternalDocumentID, value: SearchableValue, schemaType: SearchableType, language: string | undefined, tokenizer: Tokenizer, docsCount: number, options?: InsertOptions): void;
+/**
+ * Removes a document from the index of `prop` when its value is not in the documents store, using what `insert`
+ * kept for it (see `Index.unstoredValues` and `Index.unstoredTerms`). Does nothing, and returns false, if the
+ * document has no value for the property.
+ */
+export declare function removeUnstored(implementation: IIndex<Index>, index: Index, prop: string, id: DocumentID, internalId: InternalDocumentID, schemaType: SearchableType, language: string | undefined, tokenizer: Tokenizer, docsCount: number): boolean;
+export declare function insertVector(index: AnyIndexStore, prop: string, value: number[] | VectorType, id: DocumentID, internalDocumentId: InternalDocumentID): void;
+export declare function remove(implementation: IIndex<Index>, index: Index, prop: string, id: DocumentID, internalId: InternalDocumentID, value: SearchableValue, schemaType: SearchableType, language: string | undefined, tokenizer: Tokenizer, docsCount: number): boolean;
+export declare function calculateResultScores(index: Index, prop: string, term: string, ids: InternalDocumentID[], docsCount: number, bm25Relevance: Required<BM25Params>, resultsMap: Map<number, number>, boostPerProperty: number, whereFiltersIDs: Set<InternalDocumentID> | undefined, keywordMatchesMap?: Map<InternalDocumentID, Map<string, number>>): void;
+export declare function bm25Idf(documentFrequency: number, docsCount: number): number;
+export declare function prefixExpansionDemotion(tokenDf: number | undefined, wordDf: number, docsCount: number): number;
+export declare function search(index: Index, term: string, tokenizer: Tokenizer, language: string | undefined, propertiesToSearch: string[], exact: boolean, tolerance: number, boost: Record<string, number>, relevance: Required<BM25Params>, docsCount: number, whereFiltersIDs: Set<InternalDocumentID> | undefined, threshold?: number, prefix?: boolean, topK?: TopKRequest): TokenScore[];
+export declare function searchSuggestions(index: Index, queryTokens: SuggestionQueryToken[], propertiesToSearch: string[], boost: Record<string, number>, relevance: Required<BM25Params>, docsCount: number, whereFiltersIDs: Set<InternalDocumentID> | undefined): Map<InternalDocumentID, SuggestionDocumentMatch>;
+export declare function searchByWhereClause<T extends AnyZBSearch>(index: Index, tokenizer: Tokenizer, filters: Partial<WhereCondition<T['schema']>>, language: string | undefined): Set<InternalDocumentID>;
+export declare function getSearchableProperties(index: Index): string[];
+export declare function getSearchablePropertiesWithTypes(index: Index): Record<string, SearchableType>;
+export declare function deserializeIndexEntry(rawIndex: Index['indexes'][string]): Index['indexes'][string];
+export declare function load<R = unknown>(sharedInternalDocumentStore: InternalDocumentIDStore, raw: R, indexesConfig?: import('../types.js').IndexesConfig): Index;
+export declare function loadAsync<R = unknown>(sharedInternalDocumentStore: InternalDocumentIDStore, raw: R, indexesConfig?: import('../types.js').IndexesConfig): Promise<Index>;
+export declare function save<R = unknown>(index: Index): R;
+/** Automatic freezes add a segment per property until there are this many, then merge them all into one. */
+export declare const MAX_FROZEN_SEGMENTS = 8;
+/**
+ * Freezes the mutable tail of every string property: its radix tree postings and term frequencies become a frozen
+ * segment, and the tail starts over empty. With `merge`, the new segment also takes in every existing segment of
+ * the property, leaving one segment without tombstones; otherwise it is added after them, unless that would make
+ * more than MAX_FROZEN_SEGMENTS. Scores do not change: frozen postings are read in the order the mutable index
+ * held them, with the same term frequencies.
+ */
+export declare function freezeIndex(index: Index, merge: boolean): void;
+export declare function createIndex(): IIndex<Index>;
+export declare function searchByGeoWhereClause<T extends AnyZBSearch>(index: AnyIndexStore, filters: Partial<WhereCondition<T['schema']>>): TokenScore[] | null;

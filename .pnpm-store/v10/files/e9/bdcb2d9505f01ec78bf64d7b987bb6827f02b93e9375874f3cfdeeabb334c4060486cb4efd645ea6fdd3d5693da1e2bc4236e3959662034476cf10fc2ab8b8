@@ -1,0 +1,40 @@
+// ../shared/code-output.ts
+/**
+* An element as an HTML tag, so search dialogs render it as an element: its attributes that are text or `true`, with
+* values and content on one line, values truncated.
+*/
+function toHtmlTag(name, attributes, inner) {
+	let open = `<${name}`;
+	for (const key in attributes) {
+		const value = attributes[key];
+		if (value === true) open += ` ${key}`;
+		if (key === "children" || typeof value !== "string" && typeof value !== "number") continue;
+		let text = String(value).replace(/\s+/g, " ");
+		if (text.length > 100) text = `${text.slice(0, 100)}…`;
+		open += ` ${key}="${text.replaceAll("&", "&amp;").replaceAll("\"", "&quot;")}"`;
+	}
+	const children = inner.replace(/\s+/g, " ");
+	return children ? `${open}>${children}</${name}>` : `${open} />`;
+}
+/** all of the conditions */
+function and(conditions) {
+	if (conditions.length > 0) return `(${conditions.join(") && (")})`;
+}
+/**
+* The code of a list output: a function of the props giving the items whose conditions hold, or the list when static.
+* The list is read in document order, so an entry with `run` can count the items that show.
+*
+* @param declaration - the code that declares the names of the items, see {@link componentsCode}
+*/
+function listCode(items, isStatic, declaration = "") {
+	let list = "[";
+	for (const { code, when, run } of items) {
+		const test = and(when);
+		const item = run ? `...((${code}), [])` : code;
+		list += test ? `...(${test} ? [${item}] : []),` : `${item},`;
+	}
+	list += "]";
+	if (isStatic) return list;
+	return declaration ? `(props) => {\n${declaration}\nreturn ${list};\n}` : `(props) => ${list}`;
+}
+export { toHtmlTag as n, listCode as t };

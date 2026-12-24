@@ -1,0 +1,73 @@
+import { i as createCore, n as _Defaults } from "../env-BGJ8IGDD.js";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { n as createStandaloneConfigLoader, o as createMdxLoader } from "../config-DbbRlDzW.js";
+import { n as toNode } from "../adapter-DXCmGp3J.js";
+import { t as createMetaLoader } from "../meta-s0tOa1tf.js";
+import { r as metaLoaderGlob, t as mdxLoaderGlob } from "../loaders-BY_GqldK.js";
+import { t as MacroCollector } from "../eval-CEKDZwOq.js";
+import { t as createRolldownEvaluator } from "../evaluate-D6IVm1PK.js";
+import { i as resolveMacroOptions, r as createMacroMatcher } from "../options-DrblnqVF.js";
+// src/node/_loader.ts
+let cachedLoaders;
+function toNodeMacro(options, root) {
+	const matcher = createMacroMatcher(root, options);
+	return async (url, context, nextLoad) => {
+		if (!url.startsWith("file:///")) return nextLoad(url, context);
+		const file = fileURLToPath(new URL(url));
+		if (!matcher(file)) return nextLoad(url, context);
+		const loaded = await nextLoad(url, context);
+		const code = loaded.source?.toString();
+		if (!code || !code.includes("fumadocs-mdx/macro")) return loaded;
+		const { transformMacroModule } = await import("../transform-DHQ1XNX7.js").then((n) => n.i);
+		const result = await transformMacroModule({
+			code,
+			file,
+			root,
+			target: "import"
+		});
+		if (!result) return loaded;
+		return {
+			...loaded,
+			source: result.code,
+			shortCircuit: true
+		};
+	};
+}
+const initialize = (options) => {
+	const core = createCore({
+		environment: "node-loader",
+		...options,
+		evaluate: createRolldownEvaluator(path.resolve(options.outDir ?? _Defaults.outDir))
+	});
+	const configLoader = createStandaloneConfigLoader({
+		core,
+		mode: "production"
+	});
+	const macroOptions = resolveMacroOptions(options.macro);
+	cachedLoaders = [];
+	if (macroOptions) {
+		const root = process.cwd();
+		core.macro = new MacroCollector({
+			root,
+			isDev: false,
+			evaluate: core.evaluate
+		});
+		cachedLoaders.push(toNodeMacro(macroOptions, root));
+	}
+	cachedLoaders.push(toNode(mdxLoaderGlob, createMdxLoader(configLoader)));
+	if (!options.disableMetaFile) cachedLoaders.push(toNode(metaLoaderGlob, createMetaLoader()));
+};
+const load = async (url, context, nextLoad) => {
+	if (!cachedLoaders) throw new Error("not initialized");
+	const hooks = cachedLoaders;
+	function run(i, url, context) {
+		if (i >= hooks.length) return nextLoad(url, context);
+		return hooks[i](url, context, (url, ctx) => run(i + 1, url, {
+			...context,
+			...ctx
+		}));
+	}
+	return run(0, url, context);
+};
+export { initialize, load };

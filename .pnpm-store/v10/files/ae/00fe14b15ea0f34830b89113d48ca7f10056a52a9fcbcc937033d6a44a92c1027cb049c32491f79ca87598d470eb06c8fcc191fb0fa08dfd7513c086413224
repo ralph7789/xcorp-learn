@@ -1,0 +1,6 @@
+import { Popover as Popover$1 } from "@base-ui/react/popover";
+import * as React from "react";
+export declare const Popover: typeof Popover$1.Root;
+export declare const PopoverTrigger: Popover$1.Trigger;
+export declare function PopoverContent({ className, align, sideOffset, ...props }: React.ComponentProps<typeof Popover$1.Popup> & Pick<Popover$1.Positioner.Props, 'sideOffset' | 'align'>): React.JSX.Element;
+export declare const PopoverClose: React.ForwardRefExoticComponent<Omit<import("@base-ui/react").PopoverCloseProps, "ref"> & React.RefAttributes<HTMLButtonElement>>;

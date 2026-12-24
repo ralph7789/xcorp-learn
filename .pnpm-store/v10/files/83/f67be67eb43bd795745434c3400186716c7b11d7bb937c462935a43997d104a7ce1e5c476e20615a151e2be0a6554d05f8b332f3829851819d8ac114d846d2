@@ -1,0 +1,151 @@
+import { mergeConfig, runnerImport } from "vite";
+import { a as readConfigFile, o as createMdxLoader, r as buildConfig, t as createIntegratedConfigLoader } from "../config-DbbRlDzW.js";
+import { r as toVite } from "../adapter-DXCmGp3J.js";
+import { i as createCore } from "../env-BGJ8IGDD.js";
+import { t as createMetaLoader } from "../meta-s0tOa1tf.js";
+import path from "node:path";
+import { r as metaLoaderGlob, t as mdxLoaderGlob } from "../loaders-BY_GqldK.js";
+import { i as resolveMacroOptions, n as NodeModulesRegex, r as createMacroMatcher, t as MacroModuleId } from "../options-DrblnqVF.js";
+// src/vite/index.ts
+/**
+* run modules with Vite, without a config file: the `resolve` options of the app apply, with the paths of its tsconfig
+* on Vite 8
+*/
+function createViteEvaluator(root, resolve) {
+	return async (entry, { transform, compiler } = {}) => {
+		compiler?.addDependency(entry);
+		const { module, dependencies } = await runnerImport(entry, {
+			root,
+			resolve: {
+				tsconfigPaths: true,
+				...resolve
+			},
+			plugins: transform && [{
+				name: "fumadocs-mdx:evaluate",
+				transform: {
+					order: "pre",
+					handler: (code, id) => transform(code, id.split("?", 2)[0]) ?? void 0
+				}
+			}]
+		});
+		for (const file of dependencies) compiler?.addDependency(path.resolve(root, file));
+		return module;
+	};
+}
+function fumadocsMdx(options) {
+	return mdx(options?.forcedConfig, options);
+}
+function mdx(forcedConfig, pluginOptions = {}) {
+	const { updateViteConfig = true, globalOptions } = pluginOptions;
+	let core;
+	/** the files the config was loaded from, none without a config file */
+	let configFiles = /* @__PURE__ */ new Set();
+	async function reload() {
+		const files = /* @__PURE__ */ new Set();
+		const loaded = forcedConfig ? await forcedConfig : await readConfigFile(core, { compiler: { addDependency: (file) => files.add(file) } });
+		await core.init({ config: {
+			...buildConfig(loaded ?? {}),
+			...globalOptions
+		} });
+		configFiles = files;
+	}
+	let rsc;
+	const metaPlugin = { name: "fumadocs-mdx:meta" };
+	const mdxPlugin = { name: "fumadocs-mdx:mdx" };
+	const macroPlugin = { name: "fumadocs-mdx:macro" };
+	return [
+		{
+			name: "fumadocs-mdx",
+			async config(config, env) {
+				const root = path.resolve(config.root ?? process.cwd());
+				core = createCore({
+					environment: "vite",
+					root,
+					configPath: pluginOptions.configPath,
+					outDir: pluginOptions.outDir,
+					plugins: pluginOptions.plugins,
+					evaluate: createViteEvaluator(root, config.resolve)
+				});
+				const macroOptions = resolveMacroOptions(pluginOptions.macro);
+				if (macroOptions) {
+					const { MacroCollector } = await import("../eval-CEKDZwOq.js").then((n) => n.n);
+					core.macro = new MacroCollector({
+						root,
+						isDev: env.command === "serve",
+						evaluate: core.evaluate
+					});
+				}
+				await reload();
+				const configLoader = createIntegratedConfigLoader(core);
+				const mdxLoader = toVite(createMdxLoader(configLoader), () => ({ importsOnly: rsc?.manager.isScanBuild }));
+				const metaLoader = toVite(createMetaLoader({ json: "json" }));
+				mdxPlugin.transform = {
+					filter: { id: mdxLoaderGlob },
+					order: "pre",
+					handler(code, id) {
+						if (id.includes("virtual:vite-rsc")) return null;
+						for (const file of configFiles) this.addWatchFile(file);
+						return mdxLoader.transform.call(this, code, id);
+					}
+				};
+				metaPlugin.transform = {
+					filter: { id: metaLoaderGlob },
+					order: "pre",
+					handler: metaLoader.transform
+				};
+				if (macroOptions) {
+					const matcher = createMacroMatcher(root, macroOptions);
+					macroPlugin.transform = {
+						order: "pre",
+						filter: {
+							id: { exclude: NodeModulesRegex },
+							code: MacroModuleId
+						},
+						async handler(code, id) {
+							const [file] = id.split("?", 2);
+							if (!matcher(file)) return;
+							const { transformMacroModule } = await import("../transform-DHQ1XNX7.js").then((n) => n.i);
+							const result = await transformMacroModule({
+								code,
+								file,
+								root,
+								target: "vite",
+								browser: this.environment.config.consumer === "client"
+							});
+							if (!result) return;
+							return {
+								code: result.code,
+								map: result.map
+							};
+						}
+					};
+				}
+				if ("_fumadocs_skipViteConfig" in config && config._fumadocs_skipViteConfig) return;
+				if (!updateViteConfig) return;
+				const { getConfig } = await import("../dist-Bvx4HiiO.js");
+				return mergeConfig(await getConfig({
+					root,
+					isBuild: env.command === "build"
+				}), { resolve: { dedupe: ["react", "fumadocs-core"] } });
+			},
+			async configResolved(config) {
+				if (config.command !== "build") return;
+				rsc = await import("@vitejs/plugin-rsc").then((mod) => mod.getPluginApi(config), () => void 0);
+			},
+			configureServer(server) {
+				if (forcedConfig) return;
+				const onChange = (file) => {
+					file = path.resolve(file);
+					if (file !== core.configPath && !configFiles.has(file)) return;
+					reload().catch((error) => server.config.logger.error(error.message, { error }));
+				};
+				server.watcher.on("change", onChange);
+				server.watcher.on("add", onChange);
+			}
+		},
+		macroPlugin,
+		mdxPlugin,
+		metaPlugin
+	];
+}
+export { mdx as default, fumadocsMdx };

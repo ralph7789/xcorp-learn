@@ -1,0 +1,6 @@
+import { LightboxItemDataAttributes, LightboxSlideDataAttributes, LightboxSlidesDataAttributes } from "./lightbox-data-attributes.js";
+import { LightboxSlidesCssVars } from "./lightbox-css-vars.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/ssr-initial-slide.js
+const SSR_INITIAL_SLIDE_HREF = "ramka-ssr-initial-slide";
+const SSR_INITIAL_SLIDE_CSS = `[${LightboxItemDataAttributes.ssrActive}]{scroll-initial-target:nearest;}[${LightboxSlidesDataAttributes.ssrShift}] [${LightboxItemDataAttributes.ssrActive}]{scroll-initial-target:none;}[${LightboxSlidesDataAttributes.ssrShift}] [${LightboxSlideDataAttributes.slide}]{transform:translateX(calc(var(${LightboxSlidesCssVars.ssrIndex},0) * var(${LightboxSlidesCssVars.ssrShiftSign},-1) * (100% + var(${LightboxSlidesCssVars.ssrSlideGap},0px))));}`;
+export { SSR_INITIAL_SLIDE_CSS, SSR_INITIAL_SLIDE_HREF };

@@ -1,0 +1,12 @@
+import { NextConfig } from "next";
+import { r as CoreOptions } from "../core-Cm36WOux.js";
+import { t as MacroPluginOption } from "../options-aTvMSrKg.js";
+export interface CreateMDXOptions extends Pick<CoreOptions, 'configPath' | 'outDir'> {
+  /**
+   * Configure the macro API (`fumadocs-mdx/macro`), or `false` to disable it.
+   *
+   * `macro.include` is a list of glob patterns.
+   */
+  macro?: MacroPluginOption;
+}
+export declare function createMDX(options?: CreateMDXOptions): (nextConfig?: NextConfig) => NextConfig;
