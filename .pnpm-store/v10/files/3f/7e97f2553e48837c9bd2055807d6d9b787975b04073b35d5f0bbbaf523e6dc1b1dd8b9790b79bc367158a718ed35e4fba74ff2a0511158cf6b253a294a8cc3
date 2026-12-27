@@ -1,0 +1,12 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/is-firefox.js
+function isFirefox() {
+	if (typeof document !== "undefined") {
+		if ("MozAppearance" in document.documentElement.style) return true;
+	}
+	if (typeof CSS !== "undefined" && typeof CSS.supports === "function") {
+		if (CSS.supports("-moz-appearance", "none")) return true;
+	}
+	if (typeof window !== "undefined" && "mozInnerScreenX" in window) return true;
+	return typeof navigator !== "undefined" && /Firefox\//.test(navigator.userAgent);
+}
+export { isFirefox };

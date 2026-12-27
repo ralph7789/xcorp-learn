@@ -1,0 +1,2 @@
+import { n as remarkNpm, t as RemarkNpmOptions } from "../remark-npm-BpxQR_3m.js";
+export { RemarkNpmOptions, remarkNpm };

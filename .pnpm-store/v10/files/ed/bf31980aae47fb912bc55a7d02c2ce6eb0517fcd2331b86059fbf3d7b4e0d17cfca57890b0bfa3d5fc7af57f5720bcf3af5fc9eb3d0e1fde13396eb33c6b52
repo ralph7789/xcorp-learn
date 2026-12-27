@@ -1,0 +1,15 @@
+"use client";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/use-direction-mismatch-warning.js
+function useDirectionMismatchWarning(elementRef, dir) {
+	React.useEffect(() => {
+		if (process.env.NODE_ENV === "production") return;
+		const el = elementRef.current;
+		if (!el || typeof getComputedStyle !== "function") return;
+		const computed = getComputedStyle(el).direction === "rtl" ? "rtl" : "ltr";
+		if (computed === dir) return;
+		console.warn(`[ramka] Lightbox.Root resolves dir="${dir}" but Lightbox.Slides renders with direction: ${computed}. Navigation will resolve the wrong slide.
+Pass dir="${computed}" to Lightbox.Root \u2014 it mirrors navigation and is written to the Portal host, so CSS and behavior agree. If a \`dir\` is set on Portal or Content, make it match Root.`);
+	}, [elementRef, dir]);
+}
+export { useDirectionMismatchWarning };

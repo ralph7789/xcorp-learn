@@ -1,0 +1,61 @@
+import { Root } from "hast";
+import { n as SortedResult } from "./index-Doib_LW9.js";
+import { t as Awaitable } from "./types-Dvkw0Kd0.js";
+interface UseSearchOptions {
+  /**
+   * The debounced delay for performing a search (in ms).
+   *
+   * @defaultValue 100
+   */
+  delayMs?: number;
+  /**
+   * still perform search even if query is empty.
+   *
+   * @defaultValue false
+   */
+  allowEmpty?: boolean;
+}
+interface SearchResultRecord extends SortedResult {
+  /** `content` parsed */
+  hastContent: Root;
+}
+interface SearchResultTable {
+  type: 'table';
+  /** the id of its first row */
+  id: string;
+  columns: number;
+  /** tables like the props of type tables have no header */
+  header?: Root;
+  rows: SearchResultRecord[];
+}
+type SearchResultItem = SearchResultRecord | SearchResultTable;
+interface SearchResult {
+  /** the query searched for */
+  query: string;
+  items: SearchResultItem[];
+}
+interface UseSearchReturn {
+  search: string;
+  onSearchChange: (search: string) => void;
+  /** a search for `search` is pending */
+  isLoading: boolean;
+  /** the last successful search, `undefined` when nothing is searched */
+  data?: SearchResult;
+  /** the last search failed, `data` stays from the search before */
+  error?: Error;
+}
+/**
+ * The base of search hooks, for search engines without one.
+ *
+ * @param run - memoized search function, search again when changed
+ */
+declare function useSearch(run: (query: string) => Awaitable<SortedResult[]>, { delayMs, allowEmpty }?: UseSearchOptions): UseSearchReturn;
+/**
+ * Highlight matches of `query` in the text of an element with the CSS Custom Highlight API, style them with `::highlight(fd-search)`.
+ *
+ * Text in elements with `data-highlight-ignore` is skipped. The highlights stay when the element is moved, but not when its text changes, give it a new `key` in that case.
+ *
+ * @returns a ref callback for the element
+ */
+declare function useHighlightQuery(query: string): (element: Element | null) => () => void;
+export { UseSearchOptions as a, useSearch as c, SearchResultTable as i, SearchResultItem as n, UseSearchReturn as o, SearchResultRecord as r, useHighlightQuery as s, SearchResult as t };

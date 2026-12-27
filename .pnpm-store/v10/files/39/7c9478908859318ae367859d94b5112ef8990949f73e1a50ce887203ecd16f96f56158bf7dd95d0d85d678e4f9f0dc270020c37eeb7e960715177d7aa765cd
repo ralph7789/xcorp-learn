@@ -1,0 +1,2 @@
+import { n as remarkGfm, t as RemarkGfmOptions } from "../remark-gfm-chhuRhmk.js";
+export { type RemarkGfmOptions, remarkGfm };

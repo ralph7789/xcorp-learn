@@ -1,0 +1,22 @@
+import { d as showCondition, f as showDeclaration, p as showElement } from "../code-output-Ss5gRFvq.js";
+import { a as isJsxElement, d as walk, l as toEsm } from "../utils-LdbzMUZc.js";
+// src/mdx-plugins/remark-show.ts
+/**
+* `<show when={...}>` renders its content when the condition holds, like `props.framework === 'next'` with the params of
+* a page as props. The outputs of other plugins (TOC, structured data, Markdown) check the conditions too.
+*/
+function remarkShow() {
+	return (tree, file) => {
+		let used = false;
+		walk(tree, (node) => {
+			if (!isJsxElement(node) || node.name !== "show") return;
+			node.name = showElement;
+			if (!showCondition(node)) file.fail("`<show>` needs a `when` expression", node);
+			used = true;
+		});
+		if (!used) return;
+		tree.children.unshift(toEsm(showDeclaration));
+		file.data._show = true;
+	};
+}
+export { remarkShow };

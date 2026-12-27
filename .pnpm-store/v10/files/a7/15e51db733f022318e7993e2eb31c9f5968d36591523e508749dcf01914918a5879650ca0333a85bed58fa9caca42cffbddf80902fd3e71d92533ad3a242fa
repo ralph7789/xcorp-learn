@@ -1,0 +1,29 @@
+import { CodeBlockProps } from "./codeblock.js";
+import { Highlighter } from "fumadocs-core/highlight";
+import { Components } from "fumadocs-core/utils/hast-to-jsx";
+export interface DynamicCodeblockProps {
+  highlighter: Highlighter;
+  lang: string;
+  code: string;
+  /**
+   * Extra props for the underlying `<CodeBlock />` component.
+   *
+   * Ignored if you defined your own `pre` component in `components`.
+   */
+  codeblock?: CodeBlockProps;
+  /**
+   * Wrap in React `<Suspense />` and provide a fallback.
+   *
+   * @defaultValue true
+   */
+  wrapInSuspense?: boolean;
+  /** Components to render the highlighted code with. */
+  components?: Partial<Components>;
+}
+/**
+ * Create a code block that highlights with your own highlighter.
+ */
+export declare function createDynamicCodeBlock({ highlighter }: {
+  highlighter: Highlighter;
+}): (props: Omit<DynamicCodeblockProps, 'highlighter'>) => import("react").JSX.Element;
+export declare function DynamicCodeBlock({ highlighter, lang, code, codeblock, wrapInSuspense, components: customComponents }: DynamicCodeblockProps): import("react").JSX.Element;

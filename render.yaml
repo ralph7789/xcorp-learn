@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: xcorp-learn
+    runtime: node
+    plan: free
+    region: oregon
+    branch: feat/phase1-portal
+    buildCommand: pnpm install && pnpm --filter @xcorp-learn/web build
+    startCommand: pnpm --filter @xcorp-learn/web start
+    envVars:
+      - key: NODE_ENV
+        value: production

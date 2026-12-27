@@ -1,0 +1,114 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/vt-input-guard.js
+const WHEEL_QUIET_MS = 1e3;
+const WHEEL_STREAM_GAP_MS = 50;
+let holdCount = 0;
+let attached = false;
+let touchInFlight = false;
+let wheelQuietTimer;
+let wheelPassthrough = false;
+let lastWheelTime = -1e400;
+let closeStartTime;
+let closeTail = false;
+let originalOverscrollBehaviorX = "";
+function detachIfIdle() {
+	if (holdCount === 0 && !touchInFlight && wheelQuietTimer === void 0) detach();
+}
+function onTouchStart() {
+	touchInFlight = true;
+}
+function onTouchMove(event) {
+	if (event.cancelable) event.preventDefault();
+}
+function onTouchSettled(event) {
+	if (event.touches.length > 0) return;
+	touchInFlight = false;
+	detachIfIdle();
+}
+function setWheelPassthrough(passthrough) {
+	if (wheelPassthrough === passthrough) return;
+	wheelPassthrough = passthrough;
+	document.removeEventListener("wheel", onWheel, { capture: true });
+	document.addEventListener("wheel", onWheel, {
+		capture: true,
+		passive: passthrough
+	});
+}
+function onWheel(event) {
+	clearTimeout(wheelQuietTimer);
+	wheelQuietTimer = setTimeout(onWheelQuiet, WHEEL_QUIET_MS);
+	const gap = event.timeStamp - lastWheelTime;
+	lastWheelTime = event.timeStamp;
+	if (closeStartTime !== void 0) {
+		if (event.timeStamp - closeStartTime < WHEEL_STREAM_GAP_MS) closeTail = true;
+		closeStartTime = void 0;
+	}
+	if (wheelPassthrough) return;
+	if (holdCount === 0 && event.target !== document.documentElement && (!closeTail || gap >= WHEEL_STREAM_GAP_MS)) {
+		setWheelPassthrough(true);
+		return;
+	}
+	if (event.cancelable) event.preventDefault();
+	event.stopPropagation();
+}
+function onWheelQuiet() {
+	wheelQuietTimer = void 0;
+	detachIfIdle();
+}
+function attach() {
+	if (attached) return;
+	attached = true;
+	touchInFlight = false;
+	const html = document.documentElement;
+	originalOverscrollBehaviorX = html.style.overscrollBehaviorX;
+	html.style.overscrollBehaviorX = "none";
+	document.addEventListener("touchstart", onTouchStart, {
+		capture: true,
+		passive: true
+	});
+	document.addEventListener("touchmove", onTouchMove, {
+		capture: true,
+		passive: false
+	});
+	document.addEventListener("touchend", onTouchSettled, {
+		capture: true,
+		passive: true
+	});
+	document.addEventListener("touchcancel", onTouchSettled, {
+		capture: true,
+		passive: true
+	});
+	document.addEventListener("wheel", onWheel, {
+		capture: true,
+		passive: false
+	});
+}
+function detach() {
+	if (!attached) return;
+	attached = false;
+	wheelPassthrough = false;
+	closeStartTime = void 0;
+	closeTail = false;
+	clearTimeout(wheelQuietTimer);
+	wheelQuietTimer = void 0;
+	document.documentElement.style.overscrollBehaviorX = originalOverscrollBehaviorX;
+	document.removeEventListener("touchstart", onTouchStart, { capture: true });
+	document.removeEventListener("touchmove", onTouchMove, { capture: true });
+	document.removeEventListener("touchend", onTouchSettled, { capture: true });
+	document.removeEventListener("touchcancel", onTouchSettled, { capture: true });
+	document.removeEventListener("wheel", onWheel, { capture: true });
+}
+function acquireVtInputGuard(morph) {
+	if (typeof document === "undefined") return () => {};
+	holdCount += 1;
+	attach();
+	if (morph === "close") closeStartTime = performance.now();
+	setWheelPassthrough(false);
+	let released = false;
+	return () => {
+		if (released || false) return;
+		released = true;
+		holdCount -= 1;
+		detachIfIdle();
+	};
+}
+export { acquireVtInputGuard };

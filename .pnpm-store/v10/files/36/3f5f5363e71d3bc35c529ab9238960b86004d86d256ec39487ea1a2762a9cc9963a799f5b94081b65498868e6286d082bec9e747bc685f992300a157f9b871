@@ -1,0 +1,12 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import { r as SearchServer } from "./server-C_i_Uk-m.js";
+import { E as LoaderOutput, r as LLMsWithPages, w as LoaderConfig } from "./index-DQjdmK-5.js";
+import { t as Awaitable } from "./types-Dvkw0Kd0.js";
+/**
+ * Register a `search` tool, backed by a search server from `fumadocs-core/search/server`.
+ */
+export declare function registerSearchTool(mcp: McpServer, server: SearchServer): void;
+/**
+ * Register `list_pages` and `get_page` tools, backed by a source and its `llms()` renderer.
+ */
+export declare function registerSourceTools<C extends LoaderConfig>(mcp: McpServer, source: LoaderOutput<C> | (() => Awaitable<LoaderOutput<C>>), llms: LLMsWithPages<C['page']>): void;

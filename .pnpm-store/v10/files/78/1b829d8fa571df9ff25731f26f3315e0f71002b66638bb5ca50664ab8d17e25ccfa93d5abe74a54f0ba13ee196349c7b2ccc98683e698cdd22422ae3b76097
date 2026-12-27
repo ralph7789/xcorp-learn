@@ -1,0 +1,20 @@
+import { a as UseSearchOptions, o as UseSearchReturn } from "../../use-search-CToetKWo.js";
+import { OramaCloud, OramaCloudSearchParams } from "@orama/core";
+export interface OramaCloudOptions {
+  client: OramaCloud;
+  /**
+   * The type of your index.
+   *
+   * You can set it to `crawler` if you use crawler instead of the JSON index with schema provided by Fumadocs
+   */
+  index?: 'default' | 'crawler';
+  /**
+   * Note: not included in dependency list.
+   */
+  params?: Partial<OramaCloudSearchParams>;
+  /**
+   * Filter results with specific tag.
+   */
+  tag?: string;
+}
+export declare function useOramaCloudSearch({ client, index, tag, ...rest }: OramaCloudOptions & UseSearchOptions): UseSearchReturn;

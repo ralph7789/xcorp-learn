@@ -1,0 +1,75 @@
+"use client";
+import { jsx } from "react/jsx-runtime";
+import * as React from "react";
+import { LightboxThumbnailGroupDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxContext } from "./lightbox-context.js";
+import { LightboxThumbnailGroupContext } from "./lightbox-thumbnail-group-context.js";
+import { useLightboxThumbnailStripContextOptional } from "./lightbox-thumbnail-strip-context.js";
+import { arrowKeyIndexDelta } from "./lightbox-direction.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-thumbnail-group.js
+const thumbnailGroupStateAttributesMapping = { focusWithin: (value) => value ? { "data-focus-within": "" } : null };
+const LightboxThumbnailGroup = React.forwardRef(function LightboxThumbnailGroup2(props, forwardedRef) {
+	const { render, ...elementProps } = props;
+	const { activeIndex, setActiveIndex, navigationLockedRef, itemCount, loop, registerTablist, dir } = useLightboxContext();
+	const thumbnailStrip = useLightboxThumbnailStripContextOptional();
+	const [focusWithin, setFocusWithin] = React.useState(false);
+	const thumbsRef = React.useRef(/* @__PURE__ */ new Map());
+	const registerThumb = React.useCallback((index, node) => {
+		const map = thumbsRef.current;
+		if (node) map.set(index, node);
+		else map.delete(index);
+	}, []);
+	const getThumb = React.useCallback((index) => thumbsRef.current.get(index) ?? null, []);
+	const groupContext = React.useMemo(() => ({
+		registerThumb,
+		getThumb
+	}), [registerThumb, getThumb]);
+	React.useEffect(() => registerTablist(), [registerTablist]);
+	const handleKeyDown = React.useCallback((event) => {
+		let nextIndex = null;
+		const delta = arrowKeyIndexDelta(event.key, dir);
+		if (delta !== 0) nextIndex = loop ? (activeIndex + delta + itemCount) % itemCount : Math.min(Math.max(activeIndex + delta, 0), itemCount - 1);
+		else if (event.key === "Home") nextIndex = 0;
+		else if (event.key === "End") nextIndex = itemCount - 1;
+		else return;
+		event.preventDefault();
+		if (navigationLockedRef.current || itemCount === 0) return;
+		if (nextIndex === activeIndex) return;
+		if (thumbnailStrip) thumbnailStrip.selectIndex(nextIndex, { source: "thumbnail" });
+		else setActiveIndex(nextIndex, "thumbnail");
+		getThumb(nextIndex)?.focus({ preventScroll: !!thumbnailStrip });
+	}, [
+		activeIndex,
+		itemCount,
+		loop,
+		navigationLockedRef,
+		setActiveIndex,
+		getThumb,
+		thumbnailStrip,
+		dir
+	]);
+	const state = React.useMemo(() => ({ focusWithin }), [focusWithin]);
+	return /* @__PURE__ */ jsx(LightboxThumbnailGroupContext.Provider, {
+		value: groupContext,
+		children: useRender({
+			render,
+			ref: forwardedRef,
+			state,
+			stateAttributesMapping: thumbnailGroupStateAttributesMapping,
+			props: mergeProps({
+				role: "tablist",
+				[LightboxThumbnailGroupDataAttributes.thumbnailGroup]: "",
+				onKeyDown: handleKeyDown,
+				onFocus: () => setFocusWithin(true),
+				onBlur: (e) => {
+					if (!e.currentTarget.contains(e.relatedTarget)) setFocusWithin(false);
+				}
+			}, elementProps),
+			defaultTagName: "div"
+		})
+	});
+});
+LightboxThumbnailGroup.displayName = "LightboxThumbnailGroup";
+export { LightboxThumbnailGroup };

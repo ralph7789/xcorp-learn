@@ -1,0 +1,7 @@
+// ../../node_modules/.pnpm/lucide-react@1.87.0_@types+react@19.3.3_react@19.3.1/node_modules/lucide-react/dist/esm/shared/src/utils/hasA11yProp.mjs
+const hasA11yProp = (props) => {
+	if (props == null || typeof props !== "object") return false;
+	for (const prop in props) if (Object.prototype.hasOwnProperty.call(props, prop) && (prop.startsWith("aria-") || prop === "role" || prop === "title") && props[prop] != null) return true;
+	return false;
+};
+export { hasA11yProp };

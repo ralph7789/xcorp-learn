@@ -1,0 +1,8 @@
+"use client";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-thumbnail-group-context.js
+const LightboxThumbnailGroupContext = React.createContext(null);
+function useLightboxThumbnailGroupContextOptional() {
+	return React.useContext(LightboxThumbnailGroupContext);
+}
+export { LightboxThumbnailGroupContext, useLightboxThumbnailGroupContextOptional };

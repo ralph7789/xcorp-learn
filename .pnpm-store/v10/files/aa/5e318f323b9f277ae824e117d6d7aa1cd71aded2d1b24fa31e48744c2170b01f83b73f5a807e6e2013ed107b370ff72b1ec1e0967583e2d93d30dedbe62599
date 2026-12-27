@@ -1,0 +1,105 @@
+import { i as loadConfig, o as createMdxLoader, t as createIntegratedConfigLoader } from "../config-DbbRlDzW.js";
+import { randomUUID } from "node:crypto";
+import { i as createCore } from "../env-BGJ8IGDD.js";
+import { t as createMetaLoader } from "../meta-s0tOa1tf.js";
+import { t as toBun } from "../adapter-DXCmGp3J.js";
+import { r as metaLoaderGlob, t as mdxLoaderGlob } from "../loaders-BY_GqldK.js";
+import { i as resolveMacroOptions, n as NodeModulesRegex, r as createMacroMatcher } from "../options-DrblnqVF.js";
+// src/bun/index.ts
+const EvalQueryKey = "fd-eval";
+const pendingEvals = /* @__PURE__ */ new Map();
+let runtimeEvalHook = false;
+/** import the module on the runtime of Bun, which runs TypeScript and JSX */
+const evaluate = async (entry, options) => {
+	const token = randomUUID();
+	pendingEvals.set(token, options);
+	try {
+		options?.compiler?.addDependency(entry);
+		return await import(`${entry}?${EvalQueryKey}=${token}`);
+	} finally {
+		pendingEvals.delete(token);
+	}
+};
+async function loadEvaluated(args) {
+	const [file, query = ""] = args.path.split("?", 2);
+	const options = pendingEvals.get(new URLSearchParams(query).get(EvalQueryKey) ?? "");
+	const source = await Bun.file(file).text();
+	return {
+		contents: options?.transform?.(source, file) ?? source,
+		loader: bunLoader(file)
+	};
+}
+/**
+* JS/TS modules outside of `node_modules`, with an optional import query.
+*
+* @internal
+*/
+const macroFilter = new RegExp(String.raw`^(?!.*${NodeModulesRegex.source}).*\.(?:[cm]?[jt]s|[jt]sx)(?:\?.*)?$`);
+function bunLoader(file) {
+	if (file.endsWith(".tsx")) return "tsx";
+	if (file.endsWith(".jsx")) return "jsx";
+	if (/\.[cm]?ts$/.test(file)) return "ts";
+	return "js";
+}
+function createMdxPlugin(options = {}) {
+	const { disableMetaFile = false } = options;
+	const macroOptions = resolveMacroOptions(options.macro);
+	return {
+		name: "bun-plugin-fumadocs-mdx",
+		async setup(build) {
+			const core = createCore({
+				environment: "bun",
+				outDir: options.outDir,
+				configPath: options.configPath,
+				plugins: options.plugins,
+				evaluate
+			});
+			const evalFilter = new RegExp(`[?&]${EvalQueryKey}=`);
+			if (!build.config) build.onLoad({ filter: evalFilter }, loadEvaluated);
+			else if (!runtimeEvalHook) {
+				runtimeEvalHook = true;
+				Bun.plugin({
+					name: "bun-plugin-fumadocs-mdx:eval",
+					setup(runtime) {
+						runtime.onLoad({ filter: evalFilter }, loadEvaluated);
+					}
+				});
+			}
+			await core.init({ config: loadConfig(core) });
+			const configLoader = createIntegratedConfigLoader(core);
+			toBun(mdxLoaderGlob, createMdxLoader(configLoader))(build);
+			if (!disableMetaFile) toBun(metaLoaderGlob, createMetaLoader())(build);
+			if (macroOptions) {
+				const root = process.cwd();
+				const { MacroCollector } = await import("../eval-CEKDZwOq.js").then((n) => n.n);
+				core.macro = new MacroCollector({
+					root,
+					isDev: false,
+					evaluate
+				});
+				const matcher = createMacroMatcher(root, macroOptions);
+				const load = async (args) => {
+					const [file] = args.path.split("?", 2);
+					const loader = bunLoader(file);
+					const source = await Bun.file(file).text();
+					if (!matcher(file) || !source.includes("fumadocs-mdx/macro")) return {
+						contents: source,
+						loader
+					};
+					const { transformMacroModule } = await import("../transform-DHQ1XNX7.js").then((n) => n.i);
+					return {
+						contents: (await transformMacroModule({
+							code: source,
+							file,
+							root,
+							target: "import"
+						}))?.code ?? source,
+						loader
+					};
+				};
+				build.onLoad({ filter: macroFilter }, load);
+			}
+		}
+	};
+}
+export { createMdxPlugin, macroFilter };

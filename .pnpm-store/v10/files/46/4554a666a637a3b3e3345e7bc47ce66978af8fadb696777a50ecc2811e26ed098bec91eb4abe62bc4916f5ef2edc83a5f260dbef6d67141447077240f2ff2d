@@ -1,0 +1,30 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/vt-morph-radius.js
+const fmt = (n) => Number(n.toFixed(4));
+const lerp = (a, b, q) => a + (b - a) * q;
+function parseMorphRadiusList(value) {
+	const [a = 0, b = a, c = a, d = b] = value.trim().split(/\s+/).map((t) => Number.parseFloat(t)).filter((n) => Number.isFinite(n) && n >= 0);
+	return [
+		a,
+		b,
+		c,
+		d
+	];
+}
+function roundness(r, minSide) {
+	return minSide > 0 ? r / minSide : 0;
+}
+function compensatedMorphRadiusAt(rFrom, rTo, q, box) {
+	const { w0, h0, w, h, w1, h1 } = box;
+	const min0 = Math.min(w0, h0);
+	const min1 = Math.min(w1, h1);
+	const minQ = Math.min(w, h);
+	const divW = w > 0 ? w : 1;
+	const divH = h > 0 ? h : 1;
+	const rUa = rFrom.map((r, c) => {
+		return lerp(roundness(r, min0), roundness(rTo[c], min1), q) * minQ;
+	});
+	const rH = rUa.map((r) => fmt(r * w1 / divW));
+	const rV = rUa.map((r) => fmt(r * h1 / divH));
+	return `${rH.map((px) => `${px}px`).join(" ")} / ${rV.map((px) => `${px}px`).join(" ")}`;
+}
+export { compensatedMorphRadiusAt, parseMorphRadiusList };

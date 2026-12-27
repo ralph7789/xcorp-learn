@@ -1,0 +1,54 @@
+import { useCallback, useRef } from "react";
+import { create, load } from "zbsearch";
+import { n as searchSimple, t as searchAdvanced } from "../../advanced-8SKrWgR9.js";
+import { n as useSearch } from "../../use-search-D-jfBCCP.js";
+import { n as join, t as BASE_PATH } from "../../url-BF81yL4m.js";
+// src/search/client/orama-static.ts
+const cache = /* @__PURE__ */ new Map();
+async function loadDB(from, initDB = () => create({ schema: { _: "string" } })) {
+	const res = await fetch(from);
+	if (!res.ok) throw new Error(`failed to fetch exported search indexes from ${from}, make sure the search database is exported and available for client.`);
+	const data = await res.json();
+	const db = await initDB();
+	load(db, data);
+	return {
+		type: data.type,
+		db,
+		i18n: data.i18n === true
+	};
+}
+function getDBCached({ from = join(BASE_PATH, "/api/search"), initDB }) {
+	const cacheKey = from;
+	const cached = cache.get(cacheKey);
+	if (cached) return cached;
+	const result = loadDB(from, initDB);
+	cache.set(cacheKey, result);
+	return result;
+}
+async function searchStatic(options, query) {
+	const { tag, locale, search } = options;
+	const { type, db, i18n } = await getDBCached(options);
+	const filterLocale = i18n ? locale : void 0;
+	if (type === "simple") return searchSimple(db, query, search, filterLocale);
+	return searchAdvanced(db, query, tag, search, filterLocale);
+}
+/**
+* Search the indexes exported by the search server, in the browser.
+*/
+function useStaticSearch({ from, locale, tag, ...rest } = {}) {
+	const latest = useRef(rest);
+	latest.current = rest;
+	const tags = tag?.length ? JSON.stringify(tag) : void 0;
+	const run = useCallback((query) => searchStatic({
+		...latest.current,
+		from,
+		locale,
+		tag: tags && JSON.parse(tags)
+	}, query), [
+		from,
+		locale,
+		tags
+	]);
+	return useSearch(run, rest);
+}
+export { useStaticSearch };

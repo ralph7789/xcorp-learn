@@ -1,0 +1,48 @@
+import type { AnyZBSearch } from '../types.js';
+/**
+ * The newest binary snapshot format version this build reads and writes. Version 2 adds frozen segments (see
+ * `freeze`); a snapshot of a database without frozen segments is still written as version 1, which earlier
+ * releases read. Both versions are read.
+ */
+export declare const BINARY_SNAPSHOT_VERSION = 2;
+export declare const DEFAULT_SEGMENT_SIZE: number;
+export interface SaveBinaryOptions {
+    /**
+     * Payload bytes per segment (default 1 MiB, at least 1 KiB). Every yielded segment but the last has exactly
+     * this payload size, plus a 12-byte header (the first one is also prefixed by the 16-byte file header).
+     */
+    segmentSize?: number;
+}
+export interface LoadBinaryOptions {
+    /** Verify the CRC32 of every segment (default `true`). */
+    verifyChecksums?: boolean;
+}
+export type BinarySnapshotChunk = Uint8Array | ArrayBuffer | ArrayBufferView;
+export type BinarySnapshotSource = AsyncIterable<BinarySnapshotChunk> | Iterable<BinarySnapshotChunk> | Uint8Array | ArrayBuffer | ReadableStream<BinarySnapshotChunk>;
+/**
+ * Serializes the database into a binary snapshot, as a stream of `Uint8Array` segments. Write each segment
+ * out (to a file, IndexedDB, OPFS, object storage...) as it arrives: only about one segment is held in memory
+ * at a time, plus the transient typed arrays of each vector index while it is written. The generator yields to
+ * the event loop between segments.
+ *
+ * Do not modify the database until the iteration completes, or the snapshot may be inconsistent.
+ */
+export declare function saveBinary<T extends AnyZBSearch>(db: T, options?: SaveBinaryOptions): AsyncGenerator<Uint8Array, void, undefined>;
+/**
+ * Synchronous variant of {@link saveBinary} that returns the whole snapshot as a single `Uint8Array`.
+ * Prefer `saveBinary` for large indexes: this one blocks and holds the full snapshot in memory.
+ */
+export declare function saveBinarySync<T extends AnyZBSearch>(db: T, options?: SaveBinaryOptions): Uint8Array;
+/** Whether `bytes` starts like a binary snapshot (checks the magic number only). */
+export declare function isBinarySnapshot(bytes: Uint8Array | ArrayBuffer): boolean;
+/**
+ * Restores a snapshot written by {@link saveBinary} (or {@link saveBinarySync}) into `db`. `source` can be the
+ * whole snapshot or any sequence of byte chunks, split anywhere (for instance a file read stream). Checksums
+ * and the format version are verified as the data arrives, and the database is only modified once the whole
+ * snapshot has been read and verified. Yields to the event loop regularly, so it does not block the thread.
+ */
+export declare function loadBinary<T extends AnyZBSearch>(db: T, source: BinarySnapshotSource, options?: LoadBinaryOptions): Promise<void>;
+/**
+ * Synchronous variant of {@link loadBinary}, for a snapshot that is already in memory.
+ */
+export declare function loadBinarySync<T extends AnyZBSearch>(db: T, source: Uint8Array | ArrayBuffer | Iterable<BinarySnapshotChunk>, options?: LoadBinaryOptions): void;

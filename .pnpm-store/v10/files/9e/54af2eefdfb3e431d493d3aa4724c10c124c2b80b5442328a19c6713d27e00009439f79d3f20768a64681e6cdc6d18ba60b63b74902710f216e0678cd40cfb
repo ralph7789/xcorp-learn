@@ -1,0 +1,13 @@
+"use client";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-thumbnail-strip-context.js
+const LightboxThumbnailStripContext = React.createContext(null);
+function useLightboxThumbnailStripContext() {
+	const ctx = React.useContext(LightboxThumbnailStripContext);
+	if (!ctx) throw new Error("Lightbox.ThumbnailStripTrack must be used within Lightbox.ThumbnailStrip");
+	return ctx;
+}
+function useLightboxThumbnailStripContextOptional() {
+	return React.useContext(LightboxThumbnailStripContext);
+}
+export { LightboxThumbnailStripContext, useLightboxThumbnailStripContext, useLightboxThumbnailStripContextOptional };

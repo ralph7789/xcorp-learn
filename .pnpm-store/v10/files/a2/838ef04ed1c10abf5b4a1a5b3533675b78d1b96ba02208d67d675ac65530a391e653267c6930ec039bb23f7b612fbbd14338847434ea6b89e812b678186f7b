@@ -1,0 +1,38 @@
+/**
+* The condition of a branch of `<show>`, code checked when rendering. Plugins that run before `remarkShow` see the
+* element as `<show>`.
+*/
+function showCondition(node) {
+	const { name, attributes } = node;
+	if (name !== "_Show" && name !== "show") return;
+	for (const attr of attributes) if (attr.type === "mdxJsxAttribute" && attr.name === "when" && typeof attr.value === "object") return attr.value?.value;
+}
+/**
+* The conditions of the branches around a node, outermost first, for trees that give the parent of a node. A document
+* without branches doesn't read its parents, see `_show` of `remarkShow`.
+*/
+function showConditions(node, ctx) {
+	const out = [];
+	if (!ctx.data._show) return out;
+	for (let p = ctx.parent(node); p; p = ctx.parent(p)) {
+		const condition = showCondition(p);
+		if (condition) out.unshift(condition);
+	}
+	return out;
+}
+/**
+* Visit a tree in document order, with the conditions of the branches around each node, outermost first. Returning
+* `skip` skips the children of a node, a visitor can remove the node it visits from `parent`.
+*/
+function walkBranches(node, visitor, when = [], parent) {
+	if (visitor(node, when, parent) === "skip" || !node.children) return;
+	const condition = showCondition(node);
+	if (condition) when = [...when, condition];
+	const { children } = node;
+	for (let i = 0; i < children.length; i++) {
+		const child = children[i];
+		walkBranches(child, visitor, when, node);
+		if (children[i] !== child) i--;
+	}
+}
+export { walkBranches as n, showConditions as t };

@@ -1,0 +1,26 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-direction.js
+function readInlineScroll(viewport, dir) {
+	return dir === "rtl" ? -viewport.scrollLeft || 0 : viewport.scrollLeft;
+}
+function writeInlineScroll(viewport, dir, inline) {
+	viewport.scrollLeft = dir === "rtl" ? -inline || 0 : inline;
+}
+function toInlineOffset(left, width, referenceWidth, dir) {
+	return dir === "rtl" ? referenceWidth - (left + width) : left;
+}
+function arrowKeyIndexDelta(key, dir) {
+	switch (key) {
+		case "ArrowRight": return dir === "rtl" ? -1 : 1;
+		case "ArrowLeft": return dir === "rtl" ? 1 : -1;
+		case "ArrowDown": return 1;
+		case "ArrowUp": return -1;
+		default: return 0;
+	}
+}
+function inlineAxisSign(dir) {
+	return dir === "rtl" ? -1 : 1;
+}
+function inlineTrackTranslateX(travel, dir) {
+	return -travel * inlineAxisSign(dir);
+}
+export { arrowKeyIndexDelta, inlineAxisSign, inlineTrackTranslateX, readInlineScroll, toInlineOffset, writeInlineScroll };

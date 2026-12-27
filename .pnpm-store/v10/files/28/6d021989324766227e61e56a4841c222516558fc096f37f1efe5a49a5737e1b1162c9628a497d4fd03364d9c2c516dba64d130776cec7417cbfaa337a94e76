@@ -1,0 +1,30 @@
+import { Root } from "hast";
+import { Transformer } from "unified";
+import { n as HighlightsOptions } from "./highlights-Dhe4uSXm.js";
+import { t as RehypeCodeFromHighlighterOptions } from "./rehype-code.core-nUSYZ2N0.js";
+type RehypeCodeOptions = Omit<HighlightsOptions, 'transformers'> & RehypeCodeFromHighlighterOptions & {
+  /** Highlight languages as others, like `{ 'my-lang': 'ts' }`. */
+  langAlias?: Record<string, string>;
+  /**
+   * The language of code in languages Highlights doesn't have, they throw an error without it.
+   */
+  fallbackLanguage?: string;
+  /**
+   * Add `language-*` class to code element
+   *
+   * @default false
+   */
+  addLanguageClass?: boolean;
+  /**
+   * Wrap code blocks in `<Tab>` component when "tab" meta string presents
+   *
+   * @defaultValue true
+   */
+  tab?: boolean;
+};
+declare const rehypeCodeDefaultOptions: RehypeCodeOptions;
+/**
+ * Highlight code blocks with Highlights, from the options of Shiki.
+ */
+declare function rehypeCode(options?: Partial<RehypeCodeOptions>): Transformer<Root, Root>;
+export { rehypeCode as n, rehypeCodeDefaultOptions as r, RehypeCodeOptions as t };

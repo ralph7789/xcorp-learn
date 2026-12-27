@@ -1,0 +1,23 @@
+import type { AnyZBSearch, FreezeConfig, FreezeSettings } from '../types.js';
+export declare function resolveFreezeConfig(config: FreezeConfig | undefined): FreezeSettings | undefined;
+/** Throws unless the database uses the built-in index component, the only one that can be frozen. */
+export declare function assertFreezable<T extends AnyZBSearch>(zbsearch: T): void;
+/**
+ * Freezes the full-text index of `zbsearch`: the postings and term frequencies of every string property move from
+ * the mutable structures (a radix tree, a postings array and a `{ term: frequency }` object per document) to one
+ * immutable, compact segment per property (a sorted term dictionary and delta-encoded postings in typed arrays),
+ * which takes several times less memory.
+ *
+ * Search results and scores do not change. Documents inserted afterwards go to the mutable structures again (the
+ * mutable tail); updating or removing a frozen document marks it as removed in its segment (a tombstone). The next
+ * `freeze` merges the segments, the tail and the tombstones into one new segment.
+ *
+ * Freezing takes time proportional to the size of the index: call it after bulk inserts or after loading, or let
+ * `create({ freeze: { threshold } })` freeze the tail automatically.
+ */
+export declare function freeze<T extends AnyZBSearch>(zbsearch: T): void;
+/**
+ * Counts an inserted or removed document toward the automatic freeze threshold (create({ freeze: { threshold } })),
+ * and freezes the mutable tail into a new segment once it is reached.
+ */
+export declare function trackFreezeChange<T extends AnyZBSearch>(zbsearch: T): void;

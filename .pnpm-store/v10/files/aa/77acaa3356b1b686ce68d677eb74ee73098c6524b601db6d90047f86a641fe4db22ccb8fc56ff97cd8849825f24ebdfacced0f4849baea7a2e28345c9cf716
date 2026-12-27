@@ -1,0 +1,323 @@
+import * as React from "react";
+import { clampOffsetToViewport, computeMaxZoom, panOffsetRange } from "./gesture-math.js";
+import { useLightboxContext } from "./lightbox-context.js";
+import { useOptionalLightboxItemContext } from "./lightbox-item.js";
+import { useLightboxZoomPublish } from "./lightbox-zoom-context.js";
+import { PoseController } from "./pose-controller.js";
+import { useZoomGestures } from "./use-zoom-gestures.js";
+import { bindZoomChrome } from "./zoom-chrome.js";
+import { createZoomSession } from "./zoom-session.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-zoom-runtime.js
+const DEFAULT_MAX_ZOOM_FALLBACK = 4;
+const DEFAULT_ANIMATION_DURATION = 300;
+function ZoomEngine({ options, containerRef, wrapperRef, store }) {
+	const { minZoom, maxZoom: maxZoomProp, zoomStep, scrollToZoom, wheelSensitivity, keyboardPanDistance, doubleClickDelay, onZoomChange } = options;
+	const { activeIndex, dialogElementRef, stageElementRef, navigationLockedRef } = useLightboxContext();
+	const itemContext = useOptionalLightboxItemContext();
+	const { publish: publishActiveZoom } = useLightboxZoomPublish();
+	const isActive = itemContext ? itemContext.active : true;
+	const reducedMotionPan = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	const controllerRef = React.useRef(null);
+	if (controllerRef.current == null) controllerRef.current = new PoseController({
+		zoom: minZoom,
+		offsetX: 0,
+		offsetY: 0
+	}, {
+		reducedMotion: reducedMotionPan,
+		defaultDiscreteDuration: DEFAULT_ANIMATION_DURATION
+	});
+	const controller = controllerRef.current;
+	const zoom = React.useSyncExternalStore(controller.subscribeCommit, controller.getSnapshot, controller.getSnapshot).zoom;
+	React.useEffect(() => {
+		controller.attach(wrapperRef.current);
+		return () => controller.attach(null);
+	}, [controller, wrapperRef]);
+	const [dragging, setDragging] = React.useState(false);
+	const draggingRef = React.useRef(false);
+	const layoutCacheRef = React.useRef(null);
+	const layoutCacheRafRef = React.useRef(null);
+	const [imageDimensions, setImageDimensions] = React.useState(null);
+	const [containerSize, setContainerSize] = React.useState(null);
+	const onZoomChangeRef = React.useRef(onZoomChange);
+	onZoomChangeRef.current = onZoomChange;
+	React.useEffect(() => {
+		if (maxZoomProp !== void 0) return;
+		const el = containerRef.current;
+		if (!el) return;
+		const measure = () => {
+			const rect = el.getBoundingClientRect();
+			setContainerSize((prev) => prev && prev.w === rect.width && prev.h === rect.height ? prev : {
+				w: rect.width,
+				h: rect.height
+			});
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		return () => observer.disconnect();
+	}, [maxZoomProp, containerRef]);
+	const maxZoom = React.useMemo(() => {
+		if (maxZoomProp !== void 0) return maxZoomProp;
+		if (!imageDimensions || !containerSize) return DEFAULT_MAX_ZOOM_FALLBACK;
+		return computeMaxZoom(imageDimensions.w, imageDimensions.h, containerSize.w, containerSize.h, minZoom, DEFAULT_MAX_ZOOM_FALLBACK);
+	}, [
+		maxZoomProp,
+		imageDimensions,
+		containerSize,
+		minZoom
+	]);
+	React.useEffect(() => {
+		const wrapper = wrapperRef.current;
+		if (!wrapper || maxZoomProp !== void 0) return;
+		const detect = () => {
+			const img = wrapper.querySelector("img");
+			if (img && img.naturalWidth > 0) setImageDimensions({
+				w: img.naturalWidth,
+				h: img.naturalHeight
+			});
+		};
+		detect();
+		const observer = new MutationObserver(detect);
+		observer.observe(wrapper, {
+			childList: true,
+			subtree: true
+		});
+		const imgs = wrapper.querySelectorAll("img");
+		const handlers = [];
+		imgs.forEach((img) => {
+			const handler = () => detect();
+			img.addEventListener("load", handler);
+			handlers.push(() => img.removeEventListener("load", handler));
+		});
+		return () => {
+			observer.disconnect();
+			handlers.forEach((h) => h());
+		};
+	}, [
+		maxZoomProp,
+		activeIndex,
+		wrapperRef
+	]);
+	const resolveContentSize = React.useCallback((fallbackRect) => {
+		const wrapper = wrapperRef.current;
+		if (wrapper) {
+			const media = wrapper.querySelector("[data-ramka-media]");
+			if (media instanceof HTMLElement && media.offsetWidth > 0) return {
+				w: media.offsetWidth,
+				h: media.offsetHeight
+			};
+			const img = wrapper.querySelector("img");
+			if (img && img.offsetWidth > 0) return {
+				w: img.offsetWidth,
+				h: img.offsetHeight
+			};
+		}
+		return {
+			w: fallbackRect.width,
+			h: fallbackRect.height
+		};
+	}, [wrapperRef]);
+	const measureStageLayout = React.useCallback(() => {
+		const cached = layoutCacheRef.current;
+		if (cached) return cached;
+		const stage = containerRef.current?.getBoundingClientRect() ?? null;
+		if (!stage) return null;
+		const viewport = (stageElementRef.current ?? dialogElementRef.current)?.getBoundingClientRect() ?? stage;
+		const { w: contentW, h: contentH } = resolveContentSize(stage);
+		const measured = {
+			stage,
+			viewport,
+			contentW,
+			contentH
+		};
+		layoutCacheRef.current = measured;
+		if (typeof requestAnimationFrame === "function" && layoutCacheRafRef.current == null) layoutCacheRafRef.current = requestAnimationFrame(() => {
+			layoutCacheRafRef.current = null;
+			layoutCacheRef.current = null;
+		});
+		return measured;
+	}, [
+		resolveContentSize,
+		dialogElementRef,
+		stageElementRef,
+		containerRef
+	]);
+	const invalidateStageLayout = React.useCallback(() => {
+		layoutCacheRef.current = null;
+	}, []);
+	React.useEffect(() => {
+		if (typeof window === "undefined") return;
+		window.addEventListener("resize", invalidateStageLayout);
+		return () => window.removeEventListener("resize", invalidateStageLayout);
+	}, [invalidateStageLayout]);
+	const measurePanGeometry = React.useCallback((z) => {
+		const layout = measureStageLayout();
+		if (!layout) return null;
+		const { stage, viewport, contentW, contentH } = layout;
+		const cx = stage.left + stage.width / 2;
+		const cy = stage.top + stage.height / 2;
+		return {
+			viewport,
+			stage,
+			contentW,
+			contentH,
+			x: panOffsetRange(contentW, z, viewport.left, viewport.right, cx, minZoom),
+			y: panOffsetRange(contentH, z, viewport.top, viewport.bottom, cy, minZoom)
+		};
+	}, [measureStageLayout, minZoom]);
+	const clampOffsets = React.useCallback((newOffsetX, newOffsetY, newZoom) => {
+		const geo = measurePanGeometry(newZoom);
+		if (!geo) return {
+			x: 0,
+			y: 0
+		};
+		return clampOffsetToViewport(newOffsetX, newOffsetY, geo.contentW, geo.contentH, newZoom, geo.viewport, geo.stage, minZoom);
+	}, [measurePanGeometry, minZoom]);
+	const sessionDepsRef = React.useRef(null);
+	sessionDepsRef.current = {
+		controller,
+		measureStageLayout,
+		measurePanGeometry,
+		clampOffsets,
+		minZoom,
+		maxZoom,
+		zoomStep,
+		reducedMotion: reducedMotionPan,
+		isDragging: () => draggingRef.current,
+		setDraggingUi: (value) => {
+			draggingRef.current = value;
+			setDragging(value);
+		},
+		invalidateLayoutCache: () => {
+			layoutCacheRef.current = null;
+		}
+	};
+	const sessionRef = React.useRef(null);
+	if (sessionRef.current == null) sessionRef.current = createZoomSession(() => sessionDepsRef.current);
+	const session = sessionRef.current;
+	React.useEffect(() => () => session.dispose(), [session]);
+	React.useEffect(() => {
+		session.dispose();
+		controller.replacePose({
+			zoom: minZoom,
+			offsetX: 0,
+			offsetY: 0
+		});
+		setImageDimensions(null);
+	}, [
+		activeIndex,
+		minZoom,
+		controller,
+		session
+	]);
+	React.useEffect(() => {
+		onZoomChangeRef.current?.(zoom);
+	}, [zoom]);
+	React.useEffect(() => {
+		return bindZoomChrome({
+			controller,
+			dialogElement: dialogElementRef.current,
+			wrapperElement: wrapperRef.current,
+			minZoom,
+			maxZoom,
+			isActive
+		});
+	}, [
+		isActive,
+		minZoom,
+		maxZoom,
+		dialogElementRef,
+		controller,
+		zoom,
+		wrapperRef
+	]);
+	const gestureConfig = React.useMemo(() => ({
+		minZoom,
+		maxZoom,
+		zoomStep,
+		scrollToZoom,
+		wheelSensitivity,
+		keyboardPanDistance,
+		doubleClickDelay
+	}), [
+		minZoom,
+		maxZoom,
+		zoomStep,
+		scrollToZoom,
+		wheelSensitivity,
+		keyboardPanDistance,
+		doubleClickDelay
+	]);
+	useZoomGestures(containerRef, wrapperRef, gestureConfig, session.actions, !isActive, dialogElementRef, zoom, navigationLockedRef, stageElementRef);
+	const controls = React.useMemo(() => ({
+		zoomIn: session.zoomIn,
+		zoomOut: session.zoomOut,
+		zoomTo: (target, opts) => session.changeZoom(target, opts?.rapid ?? false, opts?.dx, opts?.dy),
+		reset: session.reset,
+		changeOffsets: session.changeOffsets,
+		getPose: () => controller.getPose()
+	}), [session, controller]);
+	const controlsRef = React.useRef(controls);
+	controlsRef.current = controls;
+	const maxZoomRef = React.useRef(maxZoom);
+	maxZoomRef.current = maxZoom;
+	const publishedRef = React.useRef(null);
+	const publish = React.useCallback(() => {
+		const snap = controller.getSnapshot();
+		const next = {
+			zoom: snap.zoom,
+			offsetX: snap.offsetX,
+			offsetY: snap.offsetY,
+			maxZoom: maxZoomRef.current,
+			dragging: draggingRef.current,
+			animating: snap.phase !== "idle"
+		};
+		const prev = publishedRef.current;
+		if (prev && prev.zoom === next.zoom && prev.offsetX === next.offsetX && prev.offsetY === next.offsetY && prev.maxZoom === next.maxZoom && prev.dragging === next.dragging && prev.animating === next.animating) return;
+		publishedRef.current = next;
+		store.publish({
+			pose: next,
+			controls: controlsRef.current
+		});
+	}, [controller, store]);
+	React.useEffect(() => controller.subscribeCommit(publish), [controller, publish]);
+	React.useEffect(() => {
+		publish();
+	}, [
+		publish,
+		maxZoom,
+		dragging,
+		controls
+	]);
+	const canZoomIn = zoom < maxZoom;
+	const canZoomOut = zoom > minZoom;
+	const activeControls = React.useMemo(() => ({
+		canZoomIn,
+		canZoomOut,
+		zoomIn: session.zoomIn,
+		zoomOut: session.zoomOut,
+		reset: (rapid) => session.reset(rapid),
+		panBy: (dx, dy) => session.panStep(dx, dy),
+		keyboardPanDistance,
+		getZoom: session.getLiveZoom
+	}), [
+		canZoomIn,
+		canZoomOut,
+		session,
+		keyboardPanDistance
+	]);
+	React.useEffect(() => {
+		if (!isActive) return;
+		publishActiveZoom(activeControls);
+		return () => {
+			publishActiveZoom((prev) => prev === activeControls ? null : prev);
+		};
+	}, [
+		isActive,
+		activeControls,
+		publishActiveZoom
+	]);
+	return null;
+}
+ZoomEngine.displayName = "LightboxZoomEngine";
+export { ZoomEngine };

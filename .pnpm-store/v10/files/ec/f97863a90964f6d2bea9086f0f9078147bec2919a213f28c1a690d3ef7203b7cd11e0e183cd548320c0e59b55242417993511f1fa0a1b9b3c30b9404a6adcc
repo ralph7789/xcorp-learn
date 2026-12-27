@@ -1,0 +1,13 @@
+import { markdownTable } from "../mdx-plugins/stringifier.js";
+// src/search/index.ts
+/**
+* A table row as structured data: a Markdown table of the row, after the header row of its table.
+*/
+function tableRowToStructuredData({ table, heading, row, header }) {
+	return {
+		heading,
+		content: markdownTable(header ? [header, row] : [row]),
+		table
+	};
+}
+export { tableRowToStructuredData };

@@ -1,0 +1,19 @@
+import "./core-Cm36WOux.js";
+import { NextConfig } from "next";
+/** the options of the Next.js config that the compiler reads */
+type NextEvaluatorOptions = Pick<NonNullable<NextConfig['typescript']>, 'tsconfigPath'> & Pick<NonNullable<NextConfig['experimental']>, 'useTypeScriptCli'>;
+interface WebpackLoaderOptions extends NextEvaluatorOptions {
+  type: 'webpack' | 'turbopack';
+  /** absolute path */
+  configPath: string;
+  /** absolute path */
+  outDir: string;
+  isDev: boolean;
+  /** absolute path, emptied for each build: where the loader processes of Turbopack share what they compiled */
+  sharedDir?: string;
+  /**
+   * whether the macro API (`fumadocs-mdx/macro`) is enabled
+   */
+  macro?: boolean;
+}
+export { WebpackLoaderOptions as t };

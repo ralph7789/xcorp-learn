@@ -1,0 +1,80 @@
+export type BinarySnapshotArray = Float32Array | Float64Array | Int8Array | Uint8Array | Int32Array | Uint32Array | Int16Array | Uint16Array;
+export declare const IS_LITTLE_ENDIAN: boolean;
+/**
+ * CRC32 of `data`. Pass the result of a previous call as `crc` to checksum several buffers as one stream.
+ */
+export declare function crc32(data: Uint8Array, crc?: number): number;
+export declare function typedArrayCode(array: unknown): number;
+export declare function createTypedArray(code: number, length: number): BinarySnapshotArray;
+/**
+ * Little-endian bytes of `array[start, end)`. A view (no copy) on little-endian platforms.
+ */
+export declare function typedArrayBytes(array: BinarySnapshotArray, start?: number, end?: number): Uint8Array;
+/**
+ * Copies little-endian `bytes` into `array`, starting at element `start`.
+ */
+export declare function fillTypedArray(array: BinarySnapshotArray, start: number, bytes: Uint8Array): void;
+export declare function invalid(reason: string): import("../errors.js").ZBSearchError;
+export declare class ByteWriter {
+    buf: Uint8Array;
+    view: DataView;
+    pos: number;
+    constructor(capacity?: number);
+    reset(): void;
+    /** Releases a buffer that grew past `limit` bytes because of an unusually large record. */
+    shrink(limit: number, capacity: number): void;
+    ensure(n: number): void;
+    bytes(): Uint8Array;
+    u8(value: number): void;
+    /** Unsigned LEB128 varint, for integers in [0, 2^53). */
+    uvar(value: number): void;
+    /** Zig-zag encoded signed varint. */
+    svar(value: number): void;
+    f64(value: number): void;
+    f32(value: number): void;
+    /**
+     * A string, prefixed by a varint `length * 2 + encoding`: encoding 0 is UTF-8 and `length` its byte count, 1 is
+     * UTF-16LE for strings with lone surrogates (which UTF-8 cannot hold) and `length` their code unit count.
+     */
+    str(value: string): void;
+    raw(bytes: Uint8Array): void;
+}
+export declare class ByteReader {
+    readonly buf: Uint8Array;
+    readonly end: number;
+    pos: number;
+    private readonly view;
+    constructor(buf: Uint8Array, pos?: number, end?: number);
+    get done(): boolean;
+    private need;
+    u8(): number;
+    uvar(): number;
+    /** Reads an element count and checks that `count * minSize` bytes are left. */
+    count(minSize: number): number;
+    svar(): number;
+    f64(): number;
+    f32(): number;
+    str(): string;
+    private utf16;
+    raw(length: number): Uint8Array;
+    typed(code: number, length: number): BinarySnapshotArray;
+}
+export declare class KeyDictionary {
+    readonly keys: string[];
+    readonly ids: Map<string, number>;
+}
+export declare function isIndexKey(key: string): boolean;
+export declare function writeKey(w: ByteWriter, dict: KeyDictionary, key: string): void;
+export declare function readKey(r: ByteReader, dict: KeyDictionary): string;
+/** Assigns a property like JSON.parse does, so a "__proto__" key stays an own property. */
+export declare function setProperty(target: Record<string, unknown>, key: string, value: unknown): void;
+export declare function isPlainContainer(value: unknown): value is Record<string, unknown> | unknown[];
+export declare function encodeValue(w: ByteWriter, dict: KeyDictionary, value: unknown): void;
+export declare function decodeValue(r: ByteReader, dict: KeyDictionary): unknown;
+/**
+ * Estimates the JSON length of `value` by walking it, without serializing it. The walk stops as soon as the
+ * estimate passes `limit`, so measuring a huge structure only costs about `limit` worth of work: the result is
+ * then some number greater than `limit`. Strings are counted without escapes and non-integers as 22 characters,
+ * so this is an estimate, not an exact length.
+ */
+export declare function estimateJsonLength(value: unknown, limit: number): number;

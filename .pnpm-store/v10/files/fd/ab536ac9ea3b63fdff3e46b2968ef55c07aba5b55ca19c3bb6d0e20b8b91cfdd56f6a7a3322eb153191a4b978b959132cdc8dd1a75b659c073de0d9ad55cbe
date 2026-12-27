@@ -1,0 +1,47 @@
+"use client";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/use-native-pinch-guard.js
+function useNativePinchGuard(mounted) {
+	React.useEffect(() => {
+		if (!mounted) return;
+		let pinchGestureActive = false;
+		const preventTouchPinch = (event) => {
+			if (event.touches.length > 1 || pinchGestureActive) event.preventDefault();
+		};
+		const onPinchTouchStart = (event) => {
+			if (event.touches.length > 1) pinchGestureActive = true;
+		};
+		const onPinchTouchEnd = (event) => {
+			if (event.touches.length === 0) pinchGestureActive = false;
+		};
+		document.addEventListener("touchmove", preventTouchPinch, { passive: false });
+		document.addEventListener("touchstart", onPinchTouchStart, { passive: true });
+		document.addEventListener("touchend", onPinchTouchEnd, { passive: true });
+		document.addEventListener("touchcancel", onPinchTouchEnd, { passive: true });
+		const hasSafariGestures = "GestureEvent" in window;
+		let preventGesture;
+		let preventWheelZoom;
+		if (hasSafariGestures) {
+			preventGesture = (e) => e.preventDefault();
+			document.addEventListener("gesturestart", preventGesture);
+			document.addEventListener("gesturechange", preventGesture);
+		} else {
+			preventWheelZoom = (e) => {
+				if (e.ctrlKey) e.preventDefault();
+			};
+			document.addEventListener("wheel", preventWheelZoom, { passive: false });
+		}
+		return () => {
+			document.removeEventListener("touchmove", preventTouchPinch);
+			document.removeEventListener("touchstart", onPinchTouchStart);
+			document.removeEventListener("touchend", onPinchTouchEnd);
+			document.removeEventListener("touchcancel", onPinchTouchEnd);
+			if (preventGesture) {
+				document.removeEventListener("gesturestart", preventGesture);
+				document.removeEventListener("gesturechange", preventGesture);
+			}
+			if (preventWheelZoom) document.removeEventListener("wheel", preventWheelZoom);
+		};
+	}, [mounted]);
+}
+export { useNativePinchGuard };

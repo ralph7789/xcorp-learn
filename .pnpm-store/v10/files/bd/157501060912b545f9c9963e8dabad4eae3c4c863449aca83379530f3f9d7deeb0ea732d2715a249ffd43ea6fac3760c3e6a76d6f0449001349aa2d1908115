@@ -1,0 +1,5 @@
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/react-style-hoisting.js
+const REACT_SUPPORTS_STYLE_HOISTING = Number.parseInt(React.version, 10) >= 19;
+const HoistableStyle = "style";
+export { HoistableStyle, REACT_SUPPORTS_STYLE_HOISTING };

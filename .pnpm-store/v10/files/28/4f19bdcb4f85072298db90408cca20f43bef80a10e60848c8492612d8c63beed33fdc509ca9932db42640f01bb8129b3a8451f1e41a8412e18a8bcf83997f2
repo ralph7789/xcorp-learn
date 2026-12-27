@@ -1,0 +1,229 @@
+import { createElement, isValidElement, use } from "react";
+import { n as toHtmlTag } from "./code-output-CvL35taM.js";
+// ../shared/structured-records.ts
+/**
+* Structured data from its records in document order and their content as text: content goes under the last heading
+* before it, records are trimmed and empty ones are left out.
+*/
+function toStructuredData(records, contents) {
+	const data = {
+		contents: [],
+		headings: []
+	};
+	let heading;
+	for (let i = 0; i < records.length; i++) {
+		const { id, table, heading: own = heading } = records[i];
+		const content = contents[i].trim();
+		if (id !== void 0) heading = id;
+		if (!content) continue;
+		if (id !== void 0) data.headings.push({
+			id,
+			content
+		});
+		else data.contents.push(table ? {
+			heading: own,
+			content,
+			table
+		} : {
+			heading: own,
+			content
+		});
+	}
+	return data;
+}
+// ../shared/structured-data.ts
+/** Render the structured data of a page for its props, like its processed Markdown. */
+async function renderStructuredData(records, props) {
+	const { jsxComponents, renderToMarkdown } = await import("fumadocs-core/server");
+	const list = records({
+		...props,
+		components: jsxComponents(props.components)
+	});
+	return toStructuredData(list, await Promise.all(list.map((record) => typeof record.content === "string" ? record.content : renderToMarkdown(record.content, { target: "search" }))));
+}
+/** the type of every MDX component is named after its tag, and has the ones of its member tags like `<Tabs.Tab>` */
+const tag = (name) => new Proxy({}, { get: (_, key) => key === "displayName" ? name : tag(`${name}.${String(key)}`) });
+const tags = new Proxy({}, { get: (_, key) => tag(String(key)) });
+/**
+* Read the structured data of a page for its props without rendering it: components don't run, they stay as HTML tags
+* like search dialogs show them.
+*/
+function readStructuredData(records, props) {
+	const list = records({
+		...props,
+		components: tags
+	});
+	return toStructuredData(list, list.map((record) => toText(record.content)));
+}
+/** the text of nodes without rendering them, the elements of components are HTML tags */
+function toText(node) {
+	if (typeof node === "string" || typeof node === "number") return String(node);
+	if (Array.isArray(node)) {
+		let out = "";
+		for (const child of node) out += toText(child);
+		return out;
+	}
+	if (!isValidElement(node)) return "";
+	const { props } = node;
+	const inner = toText(props.children);
+	const { type } = node;
+	const name = typeof type === "string" ? type : type.displayName ?? type.name;
+	if (!name || /^[a-z][^.]*$/.test(name)) return inner;
+	return toHtmlTag(name, props, inner);
+}
+// src/utils/page.ts
+/** merge objects like a spread, without reading the outputs of {@link defineOutputs} */
+function merge(...sources) {
+	const out = {};
+	for (const source of sources) if (source) Object.defineProperties(out, Object.getOwnPropertyDescriptors(source));
+	return out;
+}
+/** the content of a compiled page with props, the compiled component without them */
+function bind(component, props) {
+	return props && Object.keys(props).length > 0 ? (own) => createElement(component, {
+		...props,
+		...own
+	}) : component;
+}
+/**
+* Define the outputs of a compiled page for its props on `target`, computed when first read: the outputs of a page run
+* its code, the entry of a dynamic file has no params to run it with, and most pages are never asked for all.
+*/
+function defineOutputs(target, { toc, structuredData, extractedReferences: refs }, props = {}) {
+	lazy(target, "toc", () => typeof toc === "function" ? toc(props) : toc);
+	lazy(target, "structuredData", () => typeof structuredData === "function" ? readStructuredData(structuredData, props) : structuredData);
+	lazy(target, "extractedReferences", () => typeof refs === "function" ? refs(props) : refs);
+	return target;
+}
+/** the data of compiled exports for props, see {@link defineOutputs} */
+function toDocData(exports, props) {
+	return defineOutputs({
+		body: bind(exports.default, props),
+		_exports: exports
+	}, exports, props);
+}
+function lazy(target, key, get) {
+	let read = false;
+	let value;
+	Object.defineProperty(target, key, {
+		enumerable: true,
+		configurable: true,
+		get() {
+			if (!read) {
+				value = get();
+				read = true;
+			}
+			return value;
+		}
+	});
+}
+/** the path of a file in its collection, as lookups take it */
+function normalizePath(file) {
+	file = file.replaceAll("\\", "/");
+	return file.startsWith("./") ? file.slice(2) : file;
+}
+/** a promise that React `use()` reads without suspending once it settles */
+function track(promise) {
+	promise.then((value) => {
+		Object.assign(promise, {
+			status: "fulfilled",
+			value
+		});
+	}, (reason) => {
+		Object.assign(promise, {
+			status: "rejected",
+			reason
+		});
+	});
+	return promise;
+}
+/** the methods of an async entry of the macro in the browser, its content renders synchronously once loaded */
+function browserMethods(load) {
+	function Body(props) {
+		const loaded = load();
+		return createElement((loaded.status === "fulfilled" ? loaded.value : use(loaded)).body, props);
+	}
+	return {
+		async preload() {
+			await load();
+		},
+		body: Body
+	};
+}
+// src/runtime/macro.browser.ts
+/**
+* @param entry - a page of code written before `client()`: it reads frontmatter from the page, as written in the
+* file, schemas run on the server
+*/
+function createPage(file, params, entry) {
+	let loading;
+	function read(exports) {
+		const data = toDocData(exports, params);
+		if (!entry) return data;
+		const { _frontmatterCode: code, ...frontmatter } = exports.frontmatter;
+		Object.defineProperties(page, Object.getOwnPropertyDescriptors(merge(frontmatter, code?.(params ?? {}), data, page)));
+		return data;
+	}
+	function load() {
+		if (loading) return loading;
+		if (typeof file === "function") return loading = track(file().then(read));
+		const value = read(file);
+		return loading = Object.assign(Promise.resolve(value), {
+			status: "fulfilled",
+			value
+		});
+	}
+	const page = {
+		load,
+		...browserMethods(load)
+	};
+	if (typeof file !== "function") load();
+	return page;
+}
+/** the pages of a collection by path, the same page for the same params: it renders what was preloaded */
+function createClient({ entries }, entry = false) {
+	const pages = /* @__PURE__ */ new Map();
+	return (path, params) => {
+		path = normalizePath(path);
+		const key = params ? `${path}?${JSON.stringify(params)}` : path;
+		let page = pages.get(key);
+		if (!page) {
+			const file = Object.hasOwn(entries, path) ? entries[path] : entries[`./${path}`];
+			if (file === void 0) return;
+			pages.set(key, page = createPage(file, params, entry));
+		}
+		return page;
+	};
+}
+/** a module that passes its collection to `loader()` runs in the browser too, without files */
+const toFumadocsSource = () => ({ files: [] });
+function getMeta() {
+	throw new Error("[MDX] meta files are not available in the browser, read them on the server.");
+}
+function doc(args) {
+	const client = { get: createClient(args) };
+	return {
+		get: createClient(args, true),
+		client: () => client,
+		entries: [],
+		toFumadocsSource
+	};
+}
+function docs(args) {
+	const client = { getPage: createClient(args) };
+	return {
+		getPage: createClient(args, true),
+		client: () => client,
+		docs: [],
+		meta: [],
+		getMeta,
+		toFumadocsSource
+	};
+}
+function meta() {
+	return {
+		entries: [],
+		get: getMeta
+	};
+}
+export { merge as a, track as c, browserMethods as i, renderStructuredData as l, docs as n, normalizePath as o, meta as r, toDocData as s, doc as t };

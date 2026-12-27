@@ -1,0 +1,73 @@
+import { isSupportedLanguage } from "@pierre/highlights/core";
+import { t as createHighlights } from "../highlights-CaCtdQlG.js";
+import { n as rehypeCodeFromHighlighter, r as transformerTab, t as rehypeCodeDefaultOptions$1 } from "../rehype-code.core-DwmRX6RY.js";
+import { transformerIcon } from "./transformer-icon.js";
+// src/mdx-plugins/rehype-code.ts
+const rehypeCodeDefaultOptions = {
+	themes: {
+		light: "github-light",
+		dark: "github-dark"
+	},
+	defaultColor: false,
+	...rehypeCodeDefaultOptions$1()
+};
+/**
+* Highlight code blocks with Highlights, from the options of Shiki.
+*/
+function rehypeCode(options) {
+	const { themes, theme, defaultColor, cssVariablePrefix, tokenizeMaxLineLength, langs, langAlias, fallbackLanguage, tab, addLanguageClass, transformers = [], ...rest } = {
+		...rehypeCodeDefaultOptions,
+		...options
+	};
+	const extra = [];
+	if (tab !== false) extra.push(transformerTab());
+	if (addLanguageClass) extra.push(transformerAddLanguage());
+	const customLangs = /* @__PURE__ */ new Set();
+	for (const item of langs ?? []) for (const alias in item.aliases) customLangs.add(alias.toLowerCase());
+	function resolveLanguage(lang) {
+		lang = langAlias?.[lang] ?? lang;
+		return customLangs.has(lang.toLowerCase()) || isSupportedLanguage(lang) ? lang : fallbackLanguage;
+	}
+	return rehypeCodeFromHighlighter(({ transformers }) => {
+		const highlighter = createHighlights({
+			theme,
+			themes,
+			defaultColor,
+			cssVariablePrefix,
+			tokenizeMaxLineLength,
+			langs,
+			transformers
+		});
+		return {
+			async loadLanguage(...names) {
+				const resolved = [];
+				for (const name of names) {
+					const lang = resolveLanguage(name);
+					if (lang) resolved.push(lang);
+				}
+				await highlighter.loadLanguage(...resolved);
+			},
+			codeToHast(code, codeOptions) {
+				const lang = resolveLanguage(codeOptions.lang);
+				if (lang === void 0) throw new Error(`Unknown language "${codeOptions.lang}" in a code block. Correct it, or set \`fallbackLanguage: 'text'\`.`);
+				return highlighter.codeToHast(code, {
+					...codeOptions,
+					lang
+				});
+			}
+		};
+	}, {
+		...rest,
+		transformers: [...transformers, ...extra]
+	});
+}
+function transformerAddLanguage() {
+	return {
+		name: "rehype-shiki:code-language-class",
+		code(node) {
+			this.addClassToHast(node, `language-${this.options.lang}`);
+			return node;
+		}
+	};
+}
+export { rehypeCode, rehypeCodeDefaultOptions, transformerIcon, transformerTab };

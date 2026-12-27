@@ -1,0 +1,22 @@
+"use client";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-morph-loader.js
+let cached = null;
+let pending = null;
+function loadMorphRuntime() {
+	if (cached) return Promise.resolve(cached);
+	pending ?? (pending = import("./lightbox-morph-runtime.js").then((mod) => {
+		cached = mod;
+		return mod;
+	}, (error) => {
+		pending = null;
+		throw error;
+	}));
+	return pending;
+}
+function getMorphRuntimeSync() {
+	return cached;
+}
+function prefetchMorphRuntime() {
+	loadMorphRuntime().catch(() => {});
+}
+export { getMorphRuntimeSync, loadMorphRuntime, prefetchMorphRuntime };

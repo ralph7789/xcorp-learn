@@ -1,0 +1,196 @@
+import { t as __exportAll } from "./rolldown-runtime-D3KUYPsf.js";
+import { n as hasFrontmatterCode, t as frontmatterModule } from "./frontmatter-code-DT73hLBn.js";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { readFileSync } from "node:fs";
+import { parse, stripTypes } from "@fumari/oxc-wasm";
+import { buildJsx } from "estree-util-build-jsx";
+import { toJs } from "estree-util-to-js";
+import { valueToEstree } from "estree-util-value-to-estree";
+import { fileURLToPath } from "node:url";
+import { parse as parse$1 } from "node:querystring";
+// src/loaders/mdx/build.ts
+var build_exports = /* @__PURE__ */ __exportAll({ buildMDX: () => buildMDX });
+async function buildMDX(core, collection, options) {
+	if (compilerOf(core, collection) === "satteri") {
+		const { buildSatteriMDX } = await import("./build-satteri-DAN85o5e.js");
+		return buildSatteriMDX(core, collection, options);
+	}
+	const { buildJSMDX } = await import("./build-default-Bg1KUaAZ.js");
+	return buildJSMDX(core, collection, options);
+}
+/** Parse a page into mdast with the parser of its compiler, with the syntax that `buildMDX()` reads. */
+async function parseMDX(core, collection, options) {
+	if (compilerOf(core, collection) === "satteri") {
+		const { parseSatteriMDX } = await import("./build-satteri-DAN85o5e.js");
+		return parseSatteriMDX(core, collection, options);
+	}
+	const { parseJSMDX } = await import("./build-default-Bg1KUaAZ.js");
+	return parseJSMDX(core, collection, options);
+}
+function compilerOf(core, collection) {
+	return collection ? collection.compiler : core.getConfig().compiler;
+}
+// src/loaders/mdx/code.ts
+/** compile TypeScript and JSX into JavaScript, for code in the output */
+function compileCode(code, lang) {
+	const program = parse(stripTypes(code, lang), "jsx");
+	buildJsx(program, { runtime: "automatic" });
+	return toJs(program).value;
+}
+/** the code of a value in data, it keeps values that JSON can't hold, like `Date` */
+function valueCode(value) {
+	return toJs(valueToEstree(value)).value;
+}
+/**
+* The frontmatter in the code of a page, `export const frontmatter = {...}`, from the ESM that the compiler of the page
+* parses: a function of the params of a page as `props`, with the imports it reads and the statements before it in its
+* ESM block. `content` is the page without it, with the same lines.
+*/
+async function frontmatterCode(core, collection, options) {
+	const { filePath, source } = options;
+	if (!filePath.endsWith(".mdx") || !hasFrontmatterCode(source)) return;
+	const tree = await parseMDX(core, collection, options);
+	const blocks = [];
+	const imports = [];
+	for (const node of tree.children) {
+		if (node.type !== "mdxjsEsm") continue;
+		const { value } = node;
+		const statements = parse(value, "tsx").body;
+		for (const statement of statements) if (statement.type === "ImportDeclaration") imports.push([statement, value.slice(statement.start, statement.end)]);
+		blocks.push({
+			offset: node.position.start.offset,
+			value,
+			statements
+		});
+	}
+	for (const { offset, value, statements } of blocks) {
+		const frontmatter = frontmatterModule(value, statements, imports);
+		if (!frontmatter) continue;
+		const start = offset + frontmatter.remove[0];
+		const end = offset + frontmatter.remove[1];
+		return {
+			...frontmatter,
+			content: source.slice(0, start) + source.slice(start, end).replace(/[^\n]/g, "") + source.slice(end)
+		};
+	}
+}
+/** the code of the frontmatter export, with the members of its frontmatter in code */
+function frontmatterValue(data, members) {
+	return members ? `{ ...${valueCode(data)}, ${members} }` : valueCode(data);
+}
+// src/loaders/adapter.ts
+function toNode(test, loader) {
+	return async (url, _context, nextLoad) => {
+		if (url.startsWith("file:///") && (!test || test.test(url))) {
+			const parsedUrl = new URL(url);
+			const filePath = fileURLToPath(parsedUrl);
+			const result = await loader.load({
+				filePath,
+				query: Object.fromEntries(parsedUrl.searchParams.entries()),
+				async getSource() {
+					return await fs.readFile(filePath, "utf-8");
+				},
+				development: false,
+				compiler: { addDependency() {} }
+			});
+			if (result) return {
+				source: result.code,
+				format: "module",
+				shortCircuit: true
+			};
+		}
+		return nextLoad(url);
+	};
+}
+function toVite(loader, getInput) {
+	return { async transform(value, id) {
+		const [file, query = ""] = id.split("?", 2);
+		const parsedQuery = parse$1(query);
+		if ("raw" in parsedQuery) return null;
+		const result = await loader.load({
+			...getInput?.(),
+			filePath: file,
+			query: parsedQuery,
+			getSource() {
+				return value;
+			},
+			development: this.environment ? this.environment.mode === "dev" : false,
+			compiler: { addDependency: (file) => this.addWatchFile(file) }
+		});
+		if (result === null) return null;
+		return {
+			code: result.code,
+			map: result.map ?? { mappings: "" },
+			moduleType: result.moduleType
+		};
+	} };
+}
+/**
+* need to handle the `test` regex in Webpack config instead.
+*/
+function toWebpack(loader) {
+	return async function(source, callback) {
+		const resolving = [];
+		let result;
+		try {
+			result = await loader.load({
+				filePath: this.resourcePath,
+				query: parse$1(this.resourceQuery.slice(1)),
+				getSource() {
+					return source;
+				},
+				development: this.mode === "development",
+				compiler: {
+					addDependency: (file) => this.addDependency(file),
+					addUnresolved: (context, request) => {
+						resolving.push(new Promise((done) => this.resolve(context, request, () => done())));
+					}
+				}
+			});
+		} catch (error) {
+			if (!(error instanceof Error)) throw error;
+			this.emitError(error);
+			result = { code: `throw new Error(${JSON.stringify(error.message)});` };
+		}
+		await Promise.all(resolving);
+		if (result === null) callback(void 0, source);
+		else callback(void 0, result.code, result.map ?? {
+			version: 3,
+			sources: [],
+			names: [],
+			mappings: ""
+		});
+	};
+}
+function toBun(test, loader) {
+	function toResult(output) {
+		if (!output) return;
+		return {
+			contents: output.code,
+			loader: output.moduleType ?? "js"
+		};
+	}
+	return (build) => {
+		build.onResolve({ filter: test ?? /.+/ }, (args) => {
+			if (args.path.includes("?")) return { path: path.resolve(path.dirname(args.importer), args.path) };
+		});
+		build.onLoad({ filter: test ?? /.+/ }, (args) => {
+			const [filePath, query = ""] = args.path.split("?", 2);
+			const input = {
+				async getSource() {
+					return Bun.file(filePath).text();
+				},
+				query: parse$1(query),
+				filePath,
+				development: false,
+				compiler: { addDependency() {} }
+			};
+			if (loader.bun?.load) return loader.bun.load(readFileSync(filePath, "utf-8"), input);
+			const result = loader.load(input);
+			if (result instanceof Promise) return result.then(toResult);
+			return toResult(result);
+		});
+	};
+}
+export { compileCode as a, valueCode as c, toWebpack as i, build_exports as l, toNode as n, frontmatterCode as o, toVite as r, frontmatterValue as s, toBun as t };

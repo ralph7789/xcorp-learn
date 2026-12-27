@@ -1,0 +1,21 @@
+import { t as iconPlugin } from "../../icon-Bcx7RVmM.js";
+import { icons } from "lucide-react";
+import { createElement } from "react";
+// src/source/plugins/lucide-icons.ts
+/**
+* Convert icon names into Lucide Icons, requires `lucide-react` to be installed.
+*/
+/* @__NO_SIDE_EFFECTS__ */
+function lucideIconsPlugin(options = {}) {
+	const { defaultIcon } = options;
+	return /* @__PURE__ */ iconPlugin((icon = defaultIcon) => {
+		if (icon === void 0) return;
+		const Icon = icons[icon];
+		if (!Icon) {
+			console.warn(`[lucide-icons-plugin] Unknown icon detected: ${icon}.`);
+			return;
+		}
+		return createElement(Icon);
+	});
+}
+export { lucideIconsPlugin };

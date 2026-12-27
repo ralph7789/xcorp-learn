@@ -1,0 +1,28 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-style-sheets.js
+const NOOP = { release() {} };
+function supportsConstructedSheets() {
+	return typeof CSSStyleSheet === "function" && typeof CSSStyleSheet.prototype.replaceSync === "function" && document.adoptedStyleSheets != null;
+}
+function adopt(css) {
+	const sheet = new CSSStyleSheet();
+	sheet.replaceSync(css);
+	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+	return { release() {
+		document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+	} };
+}
+function appendStyleElement(css, marker, prepend) {
+	const el = document.createElement("style");
+	el.setAttribute(marker, "");
+	el.textContent = css;
+	if (prepend) document.head.insertBefore(el, document.head.firstChild);
+	else document.head.appendChild(el);
+	return { release() {
+		el.remove();
+	} };
+}
+function insertLibrarySheet(css, marker) {
+	if (typeof document === "undefined") return NOOP;
+	return supportsConstructedSheets() ? adopt(css) : appendStyleElement(css, marker, false);
+}
+export { adopt, appendStyleElement, insertLibrarySheet, supportsConstructedSheets };

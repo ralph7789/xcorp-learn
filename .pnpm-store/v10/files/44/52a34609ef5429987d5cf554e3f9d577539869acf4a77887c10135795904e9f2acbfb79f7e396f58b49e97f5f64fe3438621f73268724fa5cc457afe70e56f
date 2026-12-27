@@ -1,0 +1,2 @@
+import { n as HighlightsOptions, r as createHighlights, t as HighlightsHighlighter } from "../highlights-Dhe4uSXm.js";
+export { HighlightsHighlighter, HighlightsOptions, createHighlights };

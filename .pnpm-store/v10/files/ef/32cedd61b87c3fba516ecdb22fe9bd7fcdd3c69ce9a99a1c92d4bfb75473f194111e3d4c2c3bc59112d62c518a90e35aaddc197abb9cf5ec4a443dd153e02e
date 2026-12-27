@@ -1,0 +1,211 @@
+"use client";
+import { Image } from "fumadocs-core/framework";
+import { createContext, use, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useDirection } from "@base-ui/react/direction-provider";
+import X from "../vendor/lucide-react/dist/esm/icons/x.js";
+import ZoomIn from "../vendor/lucide-react/dist/esm/icons/zoom-in.js";
+import ZoomOut from "../vendor/lucide-react/dist/esm/icons/zoom-out.js";
+import { useTranslations } from "@fuma-translate/react";
+import { cn } from "../utils/cn.js";
+import { LightboxRoot } from "../vendor/@ramka/react/dist/lightbox/lightbox-root.js";
+import { LightboxTrigger as LightboxTrigger2 } from "../vendor/@ramka/react/dist/lightbox/lightbox-trigger.js";
+import { LightboxPortal } from "../vendor/@ramka/react/dist/lightbox/lightbox-portal.js";
+import { LightboxContent } from "../vendor/@ramka/react/dist/lightbox/lightbox-content.js";
+import { LightboxBackdrop } from "../vendor/@ramka/react/dist/lightbox/lightbox-backdrop.js";
+import { LightboxClose } from "../vendor/@ramka/react/dist/lightbox/lightbox-close.js";
+import { LightboxSlides as LightboxSlides2 } from "../vendor/@ramka/react/dist/lightbox/lightbox-slides.js";
+import { LightboxItem } from "../vendor/@ramka/react/dist/lightbox/lightbox-item.js";
+import { LightboxMedia } from "../vendor/@ramka/react/dist/lightbox/lightbox-media.js";
+import { LightboxSlide } from "../vendor/@ramka/react/dist/lightbox/lightbox-slide.js";
+import { LightboxCounter } from "../vendor/@ramka/react/dist/lightbox/lightbox-counter.js";
+import { LightboxCaption } from "../vendor/@ramka/react/dist/lightbox/lightbox-caption.js";
+import { LightboxThumbnail } from "../vendor/@ramka/react/dist/lightbox/lightbox-thumbnail.js";
+import { LightboxThumbnailStrip } from "../vendor/@ramka/react/dist/lightbox/lightbox-thumbnail-strip.js";
+import { LightboxThumbnailStripTrack } from "../vendor/@ramka/react/dist/lightbox/lightbox-thumbnail-strip-track.js";
+import { LightboxZoom } from "../vendor/@ramka/react/dist/lightbox/lightbox-zoom.js";
+import { LightboxZoomIn } from "../vendor/@ramka/react/dist/lightbox/lightbox-zoom-in.js";
+import { LightboxZoomOut } from "../vendor/@ramka/react/dist/lightbox/lightbox-zoom-out.js";
+import { jsx, jsxs } from "react/jsx-runtime";
+// src/components/image-zoom.tsx
+const LightboxContext = createContext(null);
+function createRegistry() {
+	const items = /* @__PURE__ */ new Set();
+	const listeners = /* @__PURE__ */ new Set();
+	let snapshot;
+	function notify() {
+		snapshot = void 0;
+		for (const listener of listeners) listener();
+	}
+	return {
+		register(item) {
+			items.add(item);
+			notify();
+			return () => {
+				items.delete(item);
+				notify();
+			};
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => void listeners.delete(listener);
+		},
+		getSnapshot() {
+			return snapshot ??= Array.from(items).sort((a, b) => a.element.compareDocumentPosition(b.element) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+		}
+	};
+}
+function ImageZoom(props) {
+	const registry = use(LightboxContext);
+	if (registry) return /* @__PURE__ */ jsx(Trigger, {
+		registry,
+		...props
+	});
+	return /* @__PURE__ */ jsx(Lightbox, { children: /* @__PURE__ */ jsx(ImageZoom, { ...props }) });
+}
+function Trigger({ registry, zoomInProps, children, caption, ...props }) {
+	const id = useId();
+	const ref = useRef(null);
+	useEffect(() => registry.register({
+		id,
+		element: ref.current,
+		image: {
+			src: props.src,
+			alt: props.alt,
+			width: props.width,
+			height: props.height,
+			...zoomInProps
+		},
+		caption: caption ?? props.title
+	}));
+	return /* @__PURE__ */ jsx(LightboxTrigger2, {
+		ref,
+		itemId: id,
+		render: /* @__PURE__ */ jsx("span", {
+			role: "button",
+			tabIndex: 0
+		}),
+		type: void 0,
+		onKeyDown: (e) => {
+			if (e.key !== "Enter" && e.key !== " ") return;
+			e.preventDefault();
+			e.currentTarget.click();
+		},
+		className: "block w-fit outline-hidden [&_img]:cursor-zoom-in [&:focus-visible_img]:ring-2 [&:focus-visible_img]:ring-fd-ring",
+		children: ({ imageRef, morphRef }) => children ?? /* @__PURE__ */ jsx(Image, {
+			ref: (node) => {
+				imageRef(node);
+				morphRef(node);
+			},
+			sizes: "(max-width: 768px) 100vw, (max-width: 1200px) 70vw, 900px",
+			...props
+		})
+	});
+}
+const controlClass = "inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-fd-foreground/15 bg-fd-background/60 text-fd-foreground shadow-sm outline-hidden backdrop-blur-xl backdrop-saturate-150 transition-[background-color,scale] duration-150 hover:bg-fd-accent/80 focus-visible:ring-2 focus-visible:ring-fd-ring active:scale-96 [&_svg]:size-4";
+const segmentClass = "relative inline-flex w-9 items-center justify-center outline-hidden transition-colors hover:bg-fd-accent/80 focus-visible:inset-ring-2 focus-visible:inset-ring-fd-ring disabled:pointer-events-none disabled:opacity-30 [&_svg]:size-4";
+const chromeClass = "visible opacity-100 [transition:opacity_200ms,visibility_0s_linear_0s] starting:opacity-0 group-data-pulling/lb:invisible group-data-pulling/lb:opacity-0 group-data-pulling/lb:[transition:opacity_200ms,visibility_0s_linear_200ms] group-data-pull-dismissing/lb:invisible group-data-pull-dismissing/lb:opacity-0 group-data-pull-dismissing/lb:transition-none";
+/**
+* Browse the zoomable images inside in one viewer
+*/
+function Lightbox({ children }) {
+	const t = useTranslations({ note: "image zoom" });
+	const dir = useDirection();
+	const [registry] = useState(createRegistry);
+	const items = useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot);
+	const solo = items.length < 2;
+	return /* @__PURE__ */ jsx(LightboxContext, {
+		value: registry,
+		children: /* @__PURE__ */ jsxs(LightboxRoot, {
+			dir,
+			children: [children, /* @__PURE__ */ jsxs(LightboxPortal, { children: [/* @__PURE__ */ jsx(LightboxBackdrop, { className: "fixed inset-0 z-50 bg-fd-background opacity-0 transition-opacity duration-(--lightbox-pull-snap-duration,var(--lightbox-vt-duration,360ms)) ease-(--lightbox-pull-snap-easing,ease-out) data-open:opacity-[calc(1-var(--lightbox-pull-progress,0)*0.6)] data-open:starting:opacity-0 data-pulling:transition-none" }), /* @__PURE__ */ jsxs(LightboxContent, {
+				"aria-label": t("Image Viewer", { note: "aria-label" }),
+				className: "group/lb fixed inset-0 z-50 flex flex-col overscroll-contain text-fd-foreground opacity-0 outline-hidden transition-opacity duration-(--lightbox-vt-duration,360ms) data-open:opacity-100 data-open:starting:opacity-0",
+				children: [
+					/* @__PURE__ */ jsxs("div", {
+						className: cn("absolute end-3 top-[calc(0.75rem+env(safe-area-inset-top,0px))] z-2 flex gap-2 max-md:group-data-zoomed/lb:invisible max-md:group-data-zoomed/lb:opacity-0", chromeClass),
+						children: [/* @__PURE__ */ jsxs("div", {
+							className: cn(controlClass, "w-auto overflow-hidden hover:bg-fd-background/60 active:scale-100 max-md:hidden"),
+							children: [/* @__PURE__ */ jsx(LightboxZoomOut, {
+								"aria-label": t("Zoom Out", { note: "aria-label" }),
+								className: segmentClass,
+								children: /* @__PURE__ */ jsx(ZoomOut, {})
+							}), /* @__PURE__ */ jsx(LightboxZoomIn, {
+								"aria-label": t("Zoom In", { note: "aria-label" }),
+								className: cn(segmentClass, "before:absolute before:inset-y-[22%] before:start-0 before:w-px before:bg-fd-foreground/15"),
+								children: /* @__PURE__ */ jsx(ZoomIn, {})
+							})]
+						}), /* @__PURE__ */ jsx(LightboxClose, {
+							"aria-label": t("Close", { note: "aria-label" }),
+							className: controlClass,
+							children: /* @__PURE__ */ jsx(X, {})
+						})]
+					}),
+					/* @__PURE__ */ jsx(LightboxSlides2, {
+						"aria-label": t("Images", { note: "aria-label" }),
+						"aria-roledescription": t("carousel", { note: "aria-roledescription" }),
+						className: "flex-1 gap-5 [scrollbar-width:none] md:gap-0",
+						children: items.map((item, i) => /* @__PURE__ */ jsx(LightboxSlide, {
+							className: cn("h-full min-w-full flex-[0_0_100%] pt-[calc(4rem+env(safe-area-inset-top,0px))] pb-[calc(4rem+env(safe-area-inset-bottom,0px))] md:px-12 md:pt-[calc(4.5rem+env(safe-area-inset-top,0px))]", solo ? "md:pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))]" : "md:pb-[calc(8.625rem+env(safe-area-inset-bottom,0px))]"),
+							children: /* @__PURE__ */ jsx(LightboxItem, {
+								index: i,
+								itemId: item.id,
+								caption: item.caption,
+								"aria-roledescription": t("slide", { note: "aria-roledescription" }),
+								"aria-label": solo ? t("{index} of {total}", { variables: {
+									index: String(i + 1),
+									total: String(items.length)
+								} }) : void 0,
+								children: /* @__PURE__ */ jsx(LightboxZoom, { children: /* @__PURE__ */ jsx(LightboxMedia, {
+									className: "overflow-hidden md:rounded-lg",
+									children: /* @__PURE__ */ jsx(Image, {
+										sizes: "100vw",
+										loading: "eager",
+										draggable: false,
+										...item.image,
+										className: cn("select-none", item.image.className)
+									})
+								}) })
+							})
+						}, item.id))
+					}),
+					/* @__PURE__ */ jsxs("div", {
+						className: cn("pointer-events-none absolute inset-x-0 bottom-0 z-1 flex flex-col items-center gap-3 px-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] group-data-zoomed/lb:invisible group-data-zoomed/lb:opacity-0", solo && "min-h-[calc(4rem+env(safe-area-inset-bottom,0px))] justify-center", chromeClass),
+						children: [/* @__PURE__ */ jsxs("div", {
+							className: "flex max-w-full flex-col items-center text-center",
+							children: [/* @__PURE__ */ jsx(LightboxCaption, { className: "pointer-events-auto max-w-full truncate text-[0.8125rem] font-medium select-text [&_a]:underline" }), !solo && /* @__PURE__ */ jsx(LightboxCounter, {
+								className: "text-[0.6875rem] text-fd-muted-foreground tabular-nums md:sr-only",
+								children: ({ current, total }) => t("{index} of {total}", { variables: {
+									index: String(current),
+									total: String(total)
+								} })
+							})]
+						}), !solo && /* @__PURE__ */ jsxs(LightboxThumbnailStrip, {
+							className: "pointer-events-auto relative w-full py-1.25 [mask-image:linear-gradient(to_right,transparent,#000_40px,#000_calc(100%-40px),transparent)] max-md:hidden",
+							children: [/* @__PURE__ */ jsx(LightboxThumbnailStripTrack, {
+								"aria-label": t("Image Thumbnails", { note: "aria-label" }),
+								className: "flex w-max items-center gap-2.5",
+								children: items.map((item, i) => /* @__PURE__ */ jsx(LightboxThumbnail, {
+									index: i,
+									className: "size-18 overflow-hidden rounded-lg outline-hidden focus-visible:ring-2 focus-visible:ring-fd-ring",
+									children: /* @__PURE__ */ jsx(Image, {
+										src: item.image.src,
+										alt: item.image.alt,
+										width: item.image.width,
+										height: item.image.height,
+										sizes: "4.5rem",
+										draggable: false,
+										className: "size-full object-cover"
+									})
+								}, item.id))
+							}), /* @__PURE__ */ jsx("span", {
+								"aria-hidden": true,
+								className: "pointer-events-none absolute top-1/2 left-1/2 size-20.5 -translate-1/2 rounded-[calc(var(--radius-lg)+3px)] border-2 border-fd-foreground"
+							})]
+						})]
+					})
+				]
+			})] })]
+		})
+	});
+}
+export { ImageZoom, Lightbox };

@@ -1,0 +1,52 @@
+import type { AnyDocument, AnySchema, AnyZBSearch, Result, StoreConfig, StoreSettings } from '../types.js';
+type PathTree = {
+    [key: string]: PathTree | true;
+};
+/**
+ * What the store settings mean for the current schema, computed once and kept in `zbsearch.caches` (which schema
+ * inference and `load` clear).
+ */
+export interface StoreLayout {
+    excluded: Set<string>;
+    unstored: Set<string>;
+    omit: PathTree | undefined;
+}
+export declare function resolveStoreConfig(config: StoreConfig | undefined): StoreSettings;
+export declare function getStoreSettings<T extends AnyZBSearch>(zbsearch: T): StoreSettings;
+/**
+ * Whether `store.exclude` leaves `prop` out of the documents store.
+ */
+export declare function isExcludedFromStore(settings: StoreSettings | undefined, prop: string): boolean;
+/**
+ * Throws if `settings` leaves a searchable, non-vector property of `indexData` out of the documents store while the
+ * index component cannot remove such values (it has no `removeUnstored`): removing those documents would leave
+ * their entries in the index. `create` and schema inference run the same check; this one covers loaded snapshots,
+ * whose store settings and inferred properties can differ from the ones given to `create`.
+ */
+export declare function assertUnstoredPropertiesRemovable<T extends AnyZBSearch>(zbsearch: T, indexData: unknown, settings: StoreSettings | undefined, previousIdStore: unknown): void;
+/**
+ * The `string` properties of `schema` that `store.exclude` leaves out of the documents store. They are not sortable:
+ * the sorter keeps its own copy of every sortable value, which would keep the excluded text in memory.
+ */
+export declare function getExcludedStringProperties(settings: StoreSettings, schema: AnySchema, prefix?: string): string[];
+export declare function getStoreLayout<T extends AnyZBSearch>(zbsearch: T): StoreLayout;
+/**
+ * Returns the document the documents store keeps: the document itself when nothing has to be left out, otherwise a
+ * copy without the unstored properties (the objects on the way to them are copied, keeping their prototype and their
+ * other own properties; the inserted document is never modified).
+ */
+export declare function getStoredDocument<T extends AnyZBSearch>(zbsearch: T, doc: AnyDocument): AnyDocument;
+/**
+ * Throws if the documents store does not keep `prop`: facets, groups and `distinctOn` read the stored documents.
+ * That is the case of any path `store.exclude` covers, searchable or not (`distinctOn` takes any path), and of vector
+ * properties unless `store.vectors` is set.
+ */
+export declare function assertPropertyIsStored<T extends AnyZBSearch>(zbsearch: T, prop: string, usage: string): void;
+/**
+ * Sets the vectors of the search hits: with `includeVectors`, the vectors that are not in the documents store are
+ * rebuilt from the vector index (normalized, as the index holds them); otherwise the vector properties in
+ * `vectorProperties` are set to `null`. The stored documents are never modified: hits that change get a copy that
+ * keeps the document's prototype and own properties (see `cloneWithValueAtPath`).
+ */
+export declare function setHitsVectors<T extends AnyZBSearch>(zbsearch: T, hits: Result<unknown>[], includeVectors: boolean, vectorProperties: string[]): void;
+export {};

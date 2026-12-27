@@ -1,0 +1,67 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-handle.js
+const handleStates = /* @__PURE__ */ new WeakMap();
+function getHandleState(handle) {
+	const state = handleStates.get(handle);
+	if (!state) throw new Error("Invalid Lightbox handle");
+	return state;
+}
+function notifyHandle(state) {
+	state.version += 1;
+	for (const listener of state.listeners) listener();
+}
+function notifyLightboxHandle(handle) {
+	notifyHandle(getHandleState(handle));
+}
+function bindLightboxHandle(handle, host) {
+	const state = getHandleState(handle);
+	if (process.env.NODE_ENV !== "production" && state.host && state.host !== host) console.warn("Lightbox handle is already bound to another Root.");
+	state.host = host;
+	for (const reg of state.triggers.values()) host.syncTrigger(reg);
+	notifyHandle(state);
+}
+function unbindLightboxHandle(handle, host) {
+	const state = getHandleState(handle);
+	if (state.host === host) {
+		state.host = null;
+		notifyHandle(state);
+	}
+}
+function registerHandleTrigger(handle, reg) {
+	const state = getHandleState(handle);
+	const prev = state.triggers.get(reg.id);
+	if (prev && prev !== reg) state.host?.unsyncTrigger(prev);
+	state.triggers.set(reg.id, reg);
+	state.host?.syncTrigger(reg);
+	notifyIfOpen(state);
+	return () => {
+		if (state.triggers.get(reg.id) !== reg) return;
+		state.triggers.delete(reg.id);
+		state.host?.unsyncTrigger(reg);
+		notifyIfOpen(state);
+	};
+}
+function notifyIfOpen(state) {
+	if (!state.host?.getOpen() || state.notifyScheduled) return;
+	state.notifyScheduled = true;
+	queueMicrotask(() => {
+		state.notifyScheduled = false;
+		notifyHandle(state);
+	});
+}
+function touchHandleTrigger(handle, reg) {
+	const state = getHandleState(handle);
+	if (state.triggers.get(reg.id) !== reg) return;
+	state.host?.syncTrigger(reg);
+	notifyIfOpen(state);
+}
+function subscribeLightboxHandle(handle, onStoreChange) {
+	const state = getHandleState(handle);
+	state.listeners.add(onStoreChange);
+	return () => {
+		state.listeners.delete(onStoreChange);
+	};
+}
+function getLightboxHandleHost(handle) {
+	return getHandleState(handle).host;
+}
+export { bindLightboxHandle, getLightboxHandleHost, notifyLightboxHandle, registerHandleTrigger, subscribeLightboxHandle, touchHandleTrigger, unbindLightboxHandle };

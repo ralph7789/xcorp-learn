@@ -1,0 +1,20 @@
+import { a as UseSearchOptions, o as UseSearchReturn } from "../../use-search-CToetKWo.js";
+import { ClientSearchParams, OramaClient } from "@oramacloud/client";
+export interface OramaCloudLegacyOptions {
+  client: OramaClient;
+  /**
+   * The type of your index.
+   *
+   * You can set it to `crawler` if you use crawler instead of the JSON index with schema provided by Fumadocs.
+   */
+  index?: 'default' | 'crawler';
+  /**
+   * Note: not included into dependency list.
+   */
+  params?: ClientSearchParams;
+  /**
+   * Filter results with specific tag.
+   */
+  tag?: string;
+}
+export declare function useOramaCloudLegacySearch({ client, index, tag, ...rest }: OramaCloudLegacyOptions & UseSearchOptions): UseSearchReturn;

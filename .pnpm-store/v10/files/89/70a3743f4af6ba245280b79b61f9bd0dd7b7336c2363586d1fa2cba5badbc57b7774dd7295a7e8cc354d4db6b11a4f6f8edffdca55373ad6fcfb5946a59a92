@@ -1,0 +1,62 @@
+"use client";
+import * as React from "react";
+import { getElementRef } from "../react-compat.js";
+import { mergeProps } from "./merge-props.js";
+import { useMergedRefs } from "./use-merged-refs.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/render/use-render.js
+/*!
+* Adapted from Base UI (@base-ui/react), MIT licensed.
+* Copyright (c) 2019 Material-UI SAS — see THIRD-PARTY-NOTICES.md.
+*/
+const EMPTY_STATE = Object.freeze({});
+const COMPONENT_IDENTIFIER_PATTERN = /^[A-Z][A-Za-z0-9$]*$/;
+const LOWERCASE_CHARACTER_PATTERN = /[a-z]/;
+function useRender(params) {
+	const { render, ref, state, stateAttributesMapping, props, defaultTagName = "div" } = params;
+	const outProps = {
+		...getStateAttributes(state, stateAttributesMapping),
+		...props
+	};
+	outProps.ref = useMergedRefs(outProps.ref, getElementRef(render), ref);
+	return renderElement(defaultTagName, render, outProps, state ?? EMPTY_STATE);
+}
+function renderElement(tagName, render, props, state) {
+	if (typeof render === "function") {
+		if (process.env.NODE_ENV !== "production") warnIfRenderLooksLikeComponent(render);
+		return render(props, state);
+	}
+	if (render) {
+		const merged = mergeProps(props, render.props ?? void 0);
+		merged.ref = props.ref;
+		if (process.env.NODE_ENV !== "production") {
+			if (!React.isValidElement(render)) throw new Error("[ramka] The `render` prop got something that is not a React element. It is cloned with the part’s props, so it has to be an element — or a function returning one.");
+		}
+		return React.cloneElement(render, merged);
+	}
+	if (tagName === "button") return React.createElement("button", {
+		type: "button",
+		...props
+	});
+	return React.createElement(tagName, props);
+}
+function warnIfRenderLooksLikeComponent(render) {
+	const name = render.name;
+	if (name.length === 0 || !COMPONENT_IDENTIFIER_PATTERN.test(name) || !LOWERCASE_CHARACTER_PATTERN.test(name)) return;
+	console.warn(`[ramka] The \`render\` prop got a function named \`${name}\`, which looks like a component. It is called as a plain function, so its hooks would run in the wrong place. Pass \`render={<Component />}\` or \`render={(props) => <Component {...props} />}\` instead.`);
+}
+function getStateAttributes(state, mapping) {
+	const attributes = {};
+	if (!state) return attributes;
+	for (const key in state) {
+		const value = state[key];
+		if (mapping && Object.prototype.hasOwnProperty.call(mapping, key)) {
+			const custom = mapping[key]?.(value);
+			if (custom != null) Object.assign(attributes, custom);
+			continue;
+		}
+		if (value === true) attributes[`data-${key.toLowerCase()}`] = "";
+		else if (value) attributes[`data-${key.toLowerCase()}`] = String(value);
+	}
+	return attributes;
+}
+export { useRender };

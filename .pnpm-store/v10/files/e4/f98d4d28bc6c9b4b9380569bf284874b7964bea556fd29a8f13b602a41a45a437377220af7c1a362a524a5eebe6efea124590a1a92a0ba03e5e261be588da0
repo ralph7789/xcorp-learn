@@ -1,0 +1,16 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/vt-constants.js
+const VIEW_TRANSITION_NAME = "lightbox-morph";
+function supportsViewTransitions() {
+	return typeof document !== "undefined" && "startViewTransition" in document && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+const LOW_END_MEMORY_GIB = 4;
+const LOW_END_CORE_COUNT = 4;
+function isLowEndDevice() {
+	if (typeof navigator === "undefined") return false;
+	const deviceMemory = navigator.deviceMemory;
+	if (typeof deviceMemory === "number" && deviceMemory < LOW_END_MEMORY_GIB) return true;
+	const cores = navigator.hardwareConcurrency;
+	if (typeof cores === "number" && cores < LOW_END_CORE_COUNT) return true;
+	return false;
+}
+export { VIEW_TRANSITION_NAME, isLowEndDevice, supportsViewTransitions };

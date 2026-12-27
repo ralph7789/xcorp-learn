@@ -1,0 +1,1763 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.MAX_FROZEN_SEGMENTS = void 0;
+exports.setCorpusStatistics = setCorpusStatistics;
+exports.getCorpusStatistics = getCorpusStatistics;
+exports.isFrozenDocument = isFrozenDocument;
+exports.findWords = findWords;
+exports.insertDocumentScoreParameters = insertDocumentScoreParameters;
+exports.insertTokenScoreParameters = insertTokenScoreParameters;
+exports.insertRadixTokens = insertRadixTokens;
+exports.removeDocumentScoreParameters = removeDocumentScoreParameters;
+exports.removeTokenScoreParameters = removeTokenScoreParameters;
+exports.create = create;
+exports.addSearchablePropertyToIndex = addSearchablePropertyToIndex;
+exports.insert = insert;
+exports.removeUnstored = removeUnstored;
+exports.insertVector = insertVector;
+exports.remove = remove;
+exports.calculateResultScores = calculateResultScores;
+exports.bm25Idf = bm25Idf;
+exports.prefixExpansionDemotion = prefixExpansionDemotion;
+exports.search = search;
+exports.searchSuggestions = searchSuggestions;
+exports.searchByWhereClause = searchByWhereClause;
+exports.getSearchableProperties = getSearchableProperties;
+exports.getSearchablePropertiesWithTypes = getSearchablePropertiesWithTypes;
+exports.deserializeIndexEntry = deserializeIndexEntry;
+exports.load = load;
+exports.loadAsync = loadAsync;
+exports.save = save;
+exports.freezeIndex = freezeIndex;
+exports.createIndex = createIndex;
+exports.searchByGeoWhereClause = searchByGeoWhereClause;
+const errors_js_1 = require("../errors.js");
+const avl_js_1 = require("../trees/avl.js");
+const bkd_js_1 = require("../trees/bkd.js");
+const bool_js_1 = require("../trees/bool.js");
+const flat_js_1 = require("../trees/flat.js");
+const radix_js_1 = require("../trees/radix.js");
+const frozen_js_1 = require("../trees/frozen.js");
+const vector_index_js_1 = require("../trees/vector-index.js");
+const utils_js_1 = require("../utils.js");
+const algorithms_js_1 = require("./algorithms.js");
+const defaults_js_1 = require("./defaults.js");
+const levenshtein_js_1 = require("./levenshtein.js");
+const internal_document_id_store_js_1 = require("./internal-document-id-store.js");
+// Keyed by the database's internal document ID store, which (unlike the index) survives load() and loadAsync().
+const corpusStatistics = new WeakMap();
+/**
+ * Makes BM25 scoring of `zbsearch` use `stats` instead of the database's own statistics; `undefined` restores them.
+ * Only the default index component honours it. The object is read at search time, so it can be updated in place.
+ */
+function setCorpusStatistics(zbsearch, stats) {
+    if (stats) {
+        corpusStatistics.set(zbsearch.internalDocumentIDStore, stats);
+    }
+    else {
+        corpusStatistics.delete(zbsearch.internalDocumentIDStore);
+    }
+}
+function getCorpusStatistics(zbsearch) {
+    return corpusStatistics.get(zbsearch.internalDocumentIDStore);
+}
+function getIndexCorpusStatistics(index) {
+    return index.sharedInternalDocumentStore ? corpusStatistics.get(index.sharedInternalDocumentStore) : undefined;
+}
+function getAvgFieldLength(index, prop) {
+    const stats = getIndexCorpusStatistics(index);
+    return (stats ? stats.avgFieldLength[prop] : index.avgFieldLength[prop]);
+}
+function getFrozenSegments(index, prop) {
+    const segments = index.frozen?.[prop];
+    return segments !== undefined && segments.length > 0 ? segments : undefined;
+}
+// Tombstones the frozen copy of a document. Returns false if no frozen segment of `prop` holds a live copy of it (the
+// document is in the mutable tail, or does not have the property).
+function removeFrozenDocument(index, prop, internalId) {
+    const segments = getFrozenSegments(index, prop);
+    if (!segments) {
+        return false;
+    }
+    for (let i = 0; i < segments.length; i++) {
+        if ((0, frozen_js_1.tombstoneDocument)(segments[i], internalId)) {
+            return true;
+        }
+    }
+    return false;
+}
+/** Whether a frozen segment of `prop` holds a live copy of the document. */
+function isFrozenDocument(index, prop, internalId) {
+    const segments = getFrozenSegments(index, prop);
+    if (!segments) {
+        return false;
+    }
+    for (let i = 0; i < segments.length; i++) {
+        if ((0, frozen_js_1.isLiveDocument)(segments[i], internalId)) {
+            return true;
+        }
+    }
+    return false;
+}
+/**
+ * The words of `prop` that the radix tree's `find` returns for `term`, `exact` and `tolerance`, frozen segments
+ * included. Without frozen segments, this is the radix tree's own result. With them, each word lists the live
+ * postings of the segments (oldest first) and then those of the radix tree (the mutable tail): the same documents,
+ * in the same order, as the radix tree would hold if nothing had been frozen. The term frequencies of each word,
+ * position by position, go to `tfs` when given (the mutable tail's ones are read from `index.frequencies`).
+ */
+function findWords(index, prop, tree, term, exact, tolerance, tfs) {
+    const segments = getFrozenSegments(index, prop);
+    if (!segments) {
+        return tree.find({ term, exact, tolerance });
+    }
+    const tail = tree.find({ term, exact, tolerance });
+    const words = [];
+    // Word -> pairs of (segment, term ordinal)
+    const parts = new Map();
+    for (let s = 0; s < segments.length; s++) {
+        const segment = segments[s];
+        const ordinals = (0, frozen_js_1.findOrdinals)(segment, term, exact === true, tolerance ?? 0);
+        for (let i = 0; i < ordinals.length; i++) {
+            const word = segment.terms[ordinals[i]];
+            let wordParts = parts.get(word);
+            if (!wordParts) {
+                wordParts = [];
+                parts.set(word, wordParts);
+                words.push(word);
+            }
+            wordParts.push(s, ordinals[i]);
+        }
+    }
+    for (const word in tail) {
+        if (!parts.has(word)) {
+            words.push(word);
+        }
+    }
+    const frequencies = index.frequencies[prop];
+    const result = {};
+    for (let w = 0; w < words.length; w++) {
+        const word = words[w];
+        const wordParts = parts.get(word);
+        const tailIds = Object.hasOwn(tail, word) ? tail[word] : undefined;
+        let size = tailIds ? tailIds.length : 0;
+        if (wordParts) {
+            for (let i = 0; i < wordParts.length; i += 2) {
+                size += segments[wordParts[i]].df[wordParts[i + 1]];
+            }
+        }
+        const ids = new Uint32Array(size);
+        const wordTfs = tfs ? new Float64Array(size) : undefined;
+        let n = 0;
+        if (wordParts) {
+            for (let i = 0; i < wordParts.length; i += 2) {
+                n += (0, frozen_js_1.decodePostings)(segments[wordParts[i]], wordParts[i + 1], ids, wordTfs, n);
+            }
+        }
+        if (tailIds) {
+            for (let i = 0; i < tailIds.length; i++) {
+                const id = tailIds[i];
+                ids[n] = id;
+                if (wordTfs) {
+                    wordTfs[n] = frequencies?.[id]?.[word] ?? 0;
+                }
+                n++;
+            }
+        }
+        // The arrays are only read by index, like the radix tree's postings
+        (0, utils_js_1.setOwnValue)(result, word, n === size ? ids : ids.subarray(0, n));
+        if (tfs) {
+            (0, utils_js_1.setOwnValue)(tfs, word, n === size ? wordTfs : wordTfs.subarray(0, n));
+        }
+    }
+    return result;
+}
+// Term frequency of `term` in each live frozen document of `prop` that has it
+function frozenTermFrequencies(index, prop, term) {
+    const segments = getFrozenSegments(index, prop);
+    if (!segments) {
+        return undefined;
+    }
+    const tfs = new Map();
+    for (const segment of segments) {
+        const ordinal = (0, frozen_js_1.termOrdinal)(segment, term);
+        if (ordinal === -1) {
+            continue;
+        }
+        const df = segment.df[ordinal];
+        const ids = new Uint32Array(df);
+        const frequencies = new Float64Array(df);
+        const n = (0, frozen_js_1.decodePostings)(segment, ordinal, ids, frequencies);
+        for (let i = 0; i < n; i++) {
+            tfs.set(ids[i], frequencies[i]);
+        }
+    }
+    return tfs;
+}
+function insertDocumentScoreParameters(index, prop, id, tokens, docsCount, internalId) {
+    const resolvedInternalId = internalId ?? (0, internal_document_id_store_js_1.getInternalDocumentId)(index.sharedInternalDocumentStore, id);
+    index.avgFieldLength[prop] = ((index.avgFieldLength[prop] ?? 0) * (docsCount - 1) + tokens.length) / docsCount;
+    index.fieldLengths[prop][resolvedInternalId] = tokens.length;
+    index.frequencies[prop][resolvedInternalId] = {};
+    return resolvedInternalId;
+}
+function insertTokenScoreParameters(index, prop, id, tokens, token, internalId) {
+    let tokenFrequency = 0;
+    const tokenLength = tokens.length;
+    for (let i = 0; i < tokenLength; i++) {
+        if (tokens[i] === token) {
+            tokenFrequency++;
+        }
+    }
+    const resolvedInternalId = internalId ?? (0, internal_document_id_store_js_1.getInternalDocumentId)(index.sharedInternalDocumentStore, id);
+    const tf = tokenLength > 0 ? tokenFrequency / tokenLength : 0;
+    (0, utils_js_1.setOwnValue)(index.frequencies[prop][resolvedInternalId], token, tf);
+}
+function insertRadixTokens(index, prop, node, id, internalId, tokens, docsCount) {
+    insertDocumentScoreParameters(index, prop, id, tokens, docsCount, internalId);
+    const frequencies = index.frequencies[prop][internalId];
+    const tokenLength = tokens.length;
+    for (let i = 0; i < tokenLength; i++) {
+        const token = tokens[i];
+        if (Object.hasOwn(frequencies, token)) {
+            frequencies[token] += 1;
+        }
+        else {
+            (0, utils_js_1.setOwnValue)(frequencies, token, 1);
+            node.insert(token, internalId);
+        }
+    }
+}
+function removeDocumentScoreParameters(index, prop, id, docsCount) {
+    const internalId = (0, internal_document_id_store_js_1.getInternalDocumentId)(index.sharedInternalDocumentStore, id);
+    const fieldLength = index.fieldLengths[prop][internalId];
+    if (fieldLength === undefined) {
+        // A document without a stored field length never contributed to the average (or was already removed from it)
+        index.frequencies[prop][internalId] = undefined;
+        return;
+    }
+    if (docsCount > 1) {
+        index.avgFieldLength[prop] = (index.avgFieldLength[prop] * docsCount - fieldLength) / (docsCount - 1);
+    }
+    else {
+        index.avgFieldLength[prop] = undefined;
+    }
+    index.fieldLengths[prop][internalId] = undefined;
+    index.frequencies[prop][internalId] = undefined;
+}
+function removeTokenScoreParameters(_index, _prop, _token) {
+    // Document frequency is derived from radix postings at search time.
+}
+function create(zbsearch, sharedInternalDocumentStore, schema, index, prefix = '') {
+    if (!index) {
+        index = {
+            sharedInternalDocumentStore,
+            indexes: {},
+            vectorIndexes: {},
+            searchableProperties: [],
+            searchablePropertiesWithTypes: {},
+            frequencies: {},
+            tokenOccurrences: {},
+            avgFieldLength: {},
+            fieldLengths: {},
+            unstoredValues: {},
+            unstoredTerms: {}
+        };
+    }
+    for (const [prop, type] of Object.entries(schema)) {
+        const path = `${prefix}${prefix ? '.' : ''}${prop}`;
+        if (typeof type === 'object' && !Array.isArray(type)) {
+            // Nested
+            create(zbsearch, sharedInternalDocumentStore, type, index, path);
+            continue;
+        }
+        addSearchablePropertyToIndex(zbsearch, index, path, type);
+    }
+    return index;
+}
+function addSearchablePropertyToIndex(zbsearch, index, path, type) {
+    if ((0, defaults_js_1.isVectorType)(type)) {
+        const factory = (0, vector_index_js_1.resolveVectorIndexFactory)(path, zbsearch.indexes);
+        index.searchableProperties.push(path);
+        index.searchablePropertiesWithTypes[path] = type;
+        index.vectorIndexes[path] = {
+            type: 'Vector',
+            node: factory({ dim: (0, defaults_js_1.getVectorSize)(type), property: path }),
+            isArray: false
+        };
+        return;
+    }
+    const isArray = /\[/.test(type);
+    switch (type) {
+        case 'boolean':
+        case 'boolean[]':
+            index.indexes[path] = { type: 'Bool', node: new bool_js_1.BoolNode(), isArray };
+            break;
+        case 'number':
+        case 'number[]':
+            index.indexes[path] = { type: 'AVL', node: new avl_js_1.AVLTree(0, []), isArray };
+            break;
+        case 'string':
+        case 'string[]':
+            index.indexes[path] = { type: 'Radix', node: new radix_js_1.RadixTree(), isArray };
+            index.avgFieldLength[path] = 0;
+            index.frequencies[path] = {};
+            index.tokenOccurrences[path] = {};
+            index.fieldLengths[path] = {};
+            break;
+        case 'enum':
+        case 'enum[]':
+            index.indexes[path] = { type: 'Flat', node: new flat_js_1.FlatTree(), isArray };
+            break;
+        case 'geopoint':
+            index.indexes[path] = { type: 'BKD', node: new bkd_js_1.BKDTree(), isArray };
+            break;
+        default:
+            throw (0, errors_js_1.createError)('INVALID_SCHEMA_TYPE', Array.isArray(type) ? 'array' : type, path);
+    }
+    index.searchableProperties.push(path);
+    index.searchablePropertiesWithTypes[path] = type;
+}
+function insertScalarValue(_implementation, index, prop, id, internalId, value, language, tokenizer, docsCount, options) {
+    const { type, node } = index.indexes[prop];
+    switch (type) {
+        case 'Bool': {
+            node[value ? 'true' : 'false'].add(internalId);
+            break;
+        }
+        case 'AVL': {
+            const avlRebalanceThreshold = options?.avlRebalanceThreshold ?? 1;
+            node.insert(value, internalId, avlRebalanceThreshold);
+            break;
+        }
+        case 'Radix': {
+            const tokens = tokenizer.tokenize(value, language, prop);
+            insertRadixTokens(index, prop, node, id, internalId, tokens, docsCount);
+            break;
+        }
+        case 'Flat': {
+            node.insert(value, internalId);
+            break;
+        }
+        case 'BKD': {
+            node.insert(value, [internalId]);
+            break;
+        }
+    }
+}
+function insert(implementation, index, prop, id, internalId, value, schemaType, language, tokenizer, docsCount, options) {
+    if ((0, defaults_js_1.isVectorType)(schemaType)) {
+        return insertVector(index, prop, value, id, internalId);
+    }
+    const unstored = options?.unstored === true;
+    if (!(0, defaults_js_1.isArrayType)(schemaType)) {
+        insertScalarValue(implementation, index, prop, id, internalId, value, language, tokenizer, docsCount, options);
+        if (unstored) {
+            keepUnstoredValue(index, prop, internalId, value);
+        }
+        return;
+    }
+    const elements = value;
+    const elementsLength = elements.length;
+    // A string[] value is one field of the document for scoring: its field length is the total number of tokens across
+    // all of its elements, the average field length is updated once, and the term frequencies add up across elements.
+    const { type, node } = index.indexes[prop];
+    if (type === 'Radix') {
+        const tokens = tokenizeArrayElements(elements, language, prop, tokenizer);
+        insertRadixTokens(index, prop, node, id, internalId, tokens, docsCount);
+        if (unstored) {
+            keepUnstoredTerms(index, prop, internalId, new Set(tokens));
+        }
+        return;
+    }
+    for (let i = 0; i < elementsLength; i++) {
+        insertScalarValue(implementation, index, prop, id, internalId, elements[i], language, tokenizer, docsCount, options);
+    }
+    if (unstored) {
+        keepUnstoredValue(index, prop, internalId, value);
+    }
+}
+// Keeps a value that is not in the documents store, when removing it from its tree needs it
+function keepUnstoredValue(index, prop, internalId, value) {
+    const type = index.indexes[prop].type;
+    if (type === 'AVL' || type === 'Flat' || type === 'BKD') {
+        index.unstoredValues ??= {};
+        const values = (index.unstoredValues[prop] ??= {});
+        values[internalId] = value;
+    }
+}
+function keepUnstoredTerms(index, prop, internalId, terms) {
+    if (terms.size === 0) {
+        return;
+    }
+    index.unstoredTerms ??= {};
+    const dictionary = (index.unstoredTerms[prop] ??= { terms: [], termIds: new Map(), docs: {} });
+    const ids = new Uint32Array(terms.size);
+    let i = 0;
+    for (const term of terms) {
+        let termId = dictionary.termIds.get(term);
+        if (termId === undefined) {
+            termId = dictionary.terms.length;
+            dictionary.terms.push(term);
+            dictionary.termIds.set(term, termId);
+        }
+        ids[i++] = termId;
+    }
+    dictionary.docs[internalId] = ids;
+}
+/**
+ * Removes a document from the index of `prop` when its value is not in the documents store, using what `insert`
+ * kept for it (see `Index.unstoredValues` and `Index.unstoredTerms`). Does nothing, and returns false, if the
+ * document has no value for the property.
+ */
+function removeUnstored(implementation, index, prop, id, internalId, schemaType, language, tokenizer, docsCount) {
+    if ((0, defaults_js_1.isVectorType)(schemaType)) {
+        index.vectorIndexes[prop]?.node.remove(internalId);
+        return true;
+    }
+    const tree = index.indexes[prop];
+    if (!tree) {
+        return false;
+    }
+    switch (tree.type) {
+        case 'Bool': {
+            tree.node.true.delete(internalId);
+            tree.node.false.delete(internalId);
+            return true;
+        }
+        case 'Radix': {
+            if (removeFrozenDocument(index, prop, internalId)) {
+                implementation.removeDocumentScoreParameters(index, prop, id, docsCount);
+                return true;
+            }
+            const frequencies = index.frequencies[prop]?.[internalId];
+            const dictionary = index.unstoredTerms?.[prop];
+            const termIds = dictionary?.docs[internalId];
+            if (!frequencies && !termIds) {
+                return false;
+            }
+            const terms = new Set(frequencies ? Object.keys(frequencies) : []);
+            if (termIds) {
+                for (let i = 0; i < termIds.length; i++) {
+                    terms.add(dictionary.terms[termIds[i]]);
+                }
+                delete dictionary.docs[internalId];
+            }
+            implementation.removeDocumentScoreParameters(index, prop, id, docsCount);
+            for (const term of terms) {
+                implementation.removeTokenScoreParameters(index, prop, term);
+                tree.node.removeDocumentByWord(term, internalId);
+            }
+            return true;
+        }
+        default: {
+            const values = index.unstoredValues?.[prop];
+            const value = values?.[internalId];
+            if (value === undefined) {
+                return false;
+            }
+            delete values[internalId];
+            remove(implementation, index, prop, id, internalId, value, schemaType, language, tokenizer, docsCount);
+            return true;
+        }
+    }
+}
+function insertVector(index, prop, value, id, internalDocumentId) {
+    index.vectorIndexes[prop].node.add(internalDocumentId, value);
+}
+function tokenizeArrayElements(elements, language, prop, tokenizer) {
+    const tokens = [];
+    const elementsLength = elements.length;
+    for (let i = 0; i < elementsLength; i++) {
+        const elementTokens = tokenizer.tokenize(elements[i], language, prop);
+        const elementTokensLength = elementTokens.length;
+        for (let j = 0; j < elementTokensLength; j++) {
+            tokens.push(elementTokens[j]);
+        }
+    }
+    return tokens;
+}
+function removeRadixTokens(implementation, index, prop, node, id, internalId, tokens, docsCount) {
+    implementation.removeDocumentScoreParameters(index, prop, id, docsCount);
+    if (removeFrozenDocument(index, prop, internalId)) {
+        return;
+    }
+    for (const token of tokens) {
+        implementation.removeTokenScoreParameters(index, prop, token);
+        node.removeDocumentByWord(token, internalId);
+    }
+}
+function removeScalar(implementation, index, prop, id, internalId, value, schemaType, language, tokenizer, docsCount) {
+    if ((0, defaults_js_1.isVectorType)(schemaType)) {
+        index.vectorIndexes[prop].node.remove(internalId);
+        return true;
+    }
+    const { type, node } = index.indexes[prop];
+    switch (type) {
+        case 'AVL': {
+            node.removeDocument(value, internalId);
+            return true;
+        }
+        case 'Bool': {
+            node[value ? 'true' : 'false'].delete(internalId);
+            return true;
+        }
+        case 'Radix': {
+            // A frozen document is removed by tombstoning it: no need to tokenize its value
+            const tokens = isFrozenDocument(index, prop, internalId)
+                ? []
+                : tokenizer.tokenize(value, language, prop);
+            removeRadixTokens(implementation, index, prop, node, id, internalId, tokens, docsCount);
+            return true;
+        }
+        case 'Flat': {
+            node.removeDocument(internalId, value);
+            return true;
+        }
+        case 'BKD': {
+            node.removeDocByID(value, internalId);
+            return false;
+        }
+    }
+}
+function remove(implementation, index, prop, id, internalId, value, schemaType, language, tokenizer, docsCount) {
+    if (!(0, defaults_js_1.isArrayType)(schemaType)) {
+        return removeScalar(implementation, index, prop, id, internalId, value, schemaType, language, tokenizer, docsCount);
+    }
+    const innerSchemaType = (0, defaults_js_1.getInnerType)(schemaType);
+    const elements = value;
+    const elementsLength = elements.length;
+    // Mirrors `insert`: the score parameters of a string[] value are removed once, for the field as a whole
+    const { type, node } = index.indexes[prop];
+    if (type === 'Radix') {
+        const tokens = isFrozenDocument(index, prop, internalId)
+            ? []
+            : tokenizeArrayElements(elements, language, prop, tokenizer);
+        removeRadixTokens(implementation, index, prop, node, id, internalId, tokens, docsCount);
+        return true;
+    }
+    for (let i = 0; i < elementsLength; i++) {
+        removeScalar(implementation, index, prop, id, internalId, elements[i], innerSchemaType, language, tokenizer, docsCount);
+    }
+    return true;
+}
+function calculateResultScores(index, prop, term, ids, docsCount, bm25Relevance, resultsMap, boostPerProperty, whereFiltersIDs, keywordMatchesMap) {
+    const stats = getIndexCorpusStatistics(index);
+    if (stats) {
+        docsCount = stats.docsCount;
+    }
+    const avgFieldLength = getAvgFieldLength(index, prop);
+    const fieldLengths = index.fieldLengths[prop];
+    const zbsearchFrequencies = index.frequencies[prop];
+    const termOccurrences = getTermDocumentFrequency(index, prop, term);
+    // Frozen documents have their term frequencies in the frozen postings
+    const frozenFrequencies = frozenTermFrequencies(index, prop, term);
+    // Calculate TF-IDF value for each term, in each document, for each index.
+    const documentIDsLength = ids.length;
+    for (let k = 0; k < documentIDsLength; k++) {
+        const internalId = ids[k];
+        if (whereFiltersIDs && !whereFiltersIDs.has(internalId)) {
+            continue;
+        }
+        if (keywordMatchesMap) {
+            // Track keyword matches per property
+            if (!keywordMatchesMap.has(internalId)) {
+                keywordMatchesMap.set(internalId, new Map());
+            }
+            const propertyMatches = keywordMatchesMap.get(internalId);
+            propertyMatches.set(prop, (propertyMatches.get(prop) || 0) + 1);
+        }
+        const tf = zbsearchFrequencies?.[internalId]?.[term] ?? frozenFrequencies?.get(internalId) ?? 0;
+        const bm25 = (0, algorithms_js_1.BM25)(tf, termOccurrences, docsCount, fieldLengths[internalId], avgFieldLength, bm25Relevance);
+        if (resultsMap.has(internalId)) {
+            resultsMap.set(internalId, resultsMap.get(internalId) + bm25 * boostPerProperty);
+        }
+        else {
+            resultsMap.set(internalId, bm25 * boostPerProperty);
+        }
+    }
+}
+const scoreAccumulators = new WeakMap();
+function getScoreAccumulator(index) {
+    let accumulator = scoreAccumulators.get(index);
+    if (!accumulator) {
+        const size = index.sharedInternalDocumentStore.internalIdToId.length + 1;
+        accumulator = {
+            scores: new Float64Array(size),
+            stamps: new Uint32Array(size),
+            stamp: 0,
+            ids: [],
+            filter: undefined,
+            filterLookups: 0,
+            filterMarked: false,
+            filterMarks: new Uint32Array(size),
+            matchCounts: undefined,
+            matchMarks: undefined,
+            matchStamp: 0,
+            matchedIds: [],
+            fullMatchMarks: undefined
+        };
+        scoreAccumulators.set(index, accumulator);
+    }
+    if (accumulator.stamp === 0xffffffff) {
+        accumulator.stamps.fill(0);
+        accumulator.filterMarks.fill(0);
+        accumulator.fullMatchMarks?.fill(0);
+        accumulator.stamp = 0;
+    }
+    accumulator.stamp++;
+    accumulator.ids = [];
+    accumulator.filter = undefined;
+    accumulator.filterLookups = 0;
+    accumulator.filterMarked = false;
+    return accumulator;
+}
+function resizeUint32Array(array, size) {
+    const resized = new Uint32Array(size);
+    resized.set(array);
+    return resized;
+}
+function growScoreAccumulator(accumulator, internalId) {
+    const size = Math.max(internalId + 1, accumulator.scores.length * 2);
+    const scores = new Float64Array(size);
+    scores.set(accumulator.scores);
+    accumulator.scores = scores;
+    accumulator.stamps = resizeUint32Array(accumulator.stamps, size);
+    accumulator.filterMarks = resizeUint32Array(accumulator.filterMarks, size);
+    if (accumulator.matchCounts && accumulator.matchMarks && accumulator.fullMatchMarks) {
+        accumulator.matchCounts = resizeUint32Array(accumulator.matchCounts, size);
+        accumulator.matchMarks = resizeUint32Array(accumulator.matchMarks, size);
+        accumulator.fullMatchMarks = resizeUint32Array(accumulator.fullMatchMarks, size);
+    }
+}
+// Starts counting keyword matches per document for a new property
+function startPropertyMatches(accumulator) {
+    if (!accumulator.matchCounts || !accumulator.matchMarks || !accumulator.fullMatchMarks) {
+        const size = accumulator.scores.length;
+        accumulator.matchCounts = new Uint32Array(size);
+        accumulator.matchMarks = new Uint32Array(size);
+        accumulator.fullMatchMarks = new Uint32Array(size);
+    }
+    if (accumulator.matchStamp === 0xffffffff) {
+        accumulator.matchMarks.fill(0);
+        accumulator.matchStamp = 0;
+    }
+    accumulator.matchStamp++;
+    accumulator.matchedIds = [];
+}
+// Marks the documents that matched `keywordsCount` keywords in the property started last
+function markFullMatches(accumulator, keywordsCount) {
+    const { matchedIds, stamp } = accumulator;
+    const matchCounts = accumulator.matchCounts;
+    const fullMatchMarks = accumulator.fullMatchMarks;
+    const matchedIdsLength = matchedIds.length;
+    for (let i = 0; i < matchedIdsLength; i++) {
+        const id = matchedIds[i];
+        if (matchCounts[id] === keywordsCount) {
+            fullMatchMarks[id] = stamp;
+        }
+    }
+}
+// Returns the marks of `filter` once `lookups` more lookups would bring the lookups made so far to its size, or
+// undefined while looking IDs up in the Set is still cheaper than marking all of them.
+function getFilterMarks(accumulator, filter, lookups) {
+    if (accumulator.filter !== filter) {
+        if (accumulator.filter !== undefined) {
+            // Only one filter set per search can be marked
+            return undefined;
+        }
+        accumulator.filter = filter;
+    }
+    if (accumulator.filterMarked) {
+        return accumulator.filterMarks;
+    }
+    accumulator.filterLookups += lookups;
+    if (accumulator.filterLookups < filter.size) {
+        return undefined;
+    }
+    const stamp = accumulator.stamp;
+    for (const id of filter) {
+        if (id >= accumulator.filterMarks.length) {
+            growScoreAccumulator(accumulator, id);
+        }
+        accumulator.filterMarks[id] = stamp;
+    }
+    accumulator.filterMarked = true;
+    return accumulator.filterMarks;
+}
+function getAccumulatedScores(accumulator) {
+    const { ids, scores } = accumulator;
+    const idsLength = ids.length;
+    const results = new Array(idsLength);
+    for (let i = 0; i < idsLength; i++) {
+        const id = ids[i];
+        results[i] = [id, scores[id]];
+    }
+    return results;
+}
+// Adds the BM25 score of `term` to `accumulator` for each of `ids` (and, with `trackMatches`, counts the match per
+// document, see startPropertyMatches). Same scores as calculateResultScores, bit for bit: it mirrors BM25() from
+// algorithms.ts operation by operation, but computes the per-term factors (IDF, k + 1, 1 - b) once instead of once
+// per document.
+function scoreTermIds(index, prop, term, ids, docsCount, bm25Relevance, accumulator, boostPerProperty, whereFiltersIDs, trackMatches = false, termFrequencies) {
+    const avgFieldLength = getAvgFieldLength(index, prop);
+    const fieldLengths = index.fieldLengths[prop];
+    const zbsearchFrequencies = index.frequencies[prop];
+    // With frozen segments (`termFrequencies` given), `ids` lists every live posting of the term
+    const matchingCount = termFrequencies && !getIndexCorpusStatistics(index) ? ids.length : getTermDocumentFrequency(index, prop, term);
+    const { k, b, d } = bm25Relevance;
+    const idf = Math.log(1 + (docsCount - matchingCount + 0.5) / (matchingCount + 0.5));
+    const kPlusOne = k + 1;
+    const oneMinusB = 1 - b;
+    const documentIDsLength = ids.length;
+    const filterMarks = whereFiltersIDs ? getFilterMarks(accumulator, whereFiltersIDs, documentIDsLength) : undefined;
+    const { stamp, ids: scoredIds, matchStamp, matchedIds } = accumulator;
+    let { scores, stamps, matchCounts, matchMarks } = accumulator;
+    // Calculate TF-IDF value for each term, in each document, for each index.
+    for (let i = 0; i < documentIDsLength; i++) {
+        const internalId = ids[i];
+        if (whereFiltersIDs && (filterMarks ? filterMarks[internalId] !== stamp : !whereFiltersIDs.has(internalId))) {
+            continue;
+        }
+        const tf = termFrequencies ? termFrequencies[i] : (zbsearchFrequencies?.[internalId]?.[term] ?? 0);
+        const bm25 = (idf * (d + tf * kPlusOne)) / (tf + k * (oneMinusB + (b * fieldLengths[internalId]) / avgFieldLength));
+        if (stamps[internalId] === stamp) {
+            scores[internalId] += bm25 * boostPerProperty;
+        }
+        else {
+            if (internalId >= stamps.length) {
+                growScoreAccumulator(accumulator, internalId);
+                ({ scores, stamps, matchCounts, matchMarks } = accumulator);
+            }
+            stamps[internalId] = stamp;
+            scores[internalId] = bm25 * boostPerProperty;
+            scoredIds.push(internalId);
+        }
+        // The ID is within the arrays' bounds now
+        if (trackMatches) {
+            if (matchMarks[internalId] === matchStamp) {
+                matchCounts[internalId]++;
+            }
+            else {
+                matchMarks[internalId] = matchStamp;
+                matchCounts[internalId] = 1;
+                matchedIds.push(internalId);
+            }
+        }
+    }
+}
+// Collects the IDs of the documents in `searchResult`, keeping only those in `within` when given (an intersection
+// that never materializes the IDs outside of it).
+function collectFindResultIds(searchResult, within) {
+    const ids = new Set();
+    for (const word in searchResult) {
+        const docIds = searchResult[word];
+        const docIdsLength = docIds.length;
+        for (let i = 0; i < docIdsLength; i++) {
+            const id = docIds[i];
+            if (!within || within.has(id)) {
+                ids.add(id);
+            }
+        }
+    }
+    return ids;
+}
+function byScoreDescending(a, b) {
+    return b[1] - a[1];
+}
+const TYPED_SCORE_SORT_MIN_LENGTH = 64;
+// Returns `results` ordered exactly as the stable `results.sort(byScoreDescending)` would: by score, highest first,
+// with equal scores in their original order. Small inputs are insertion sorted. Larger ones sort the (negated) scores
+// as a Float64Array, natively and without a comparator, then place each result, in input order, at the next free slot
+// of its score's run.
+function sortByScoreDescending(results) {
+    const length = results.length;
+    for (let i = 0; i < length; i++) {
+        const score = results[i][1];
+        // NaN compares as equal to everything: leave that to the comparator sort
+        if (score !== score) {
+            return results.sort(byScoreDescending);
+        }
+    }
+    if (length < TYPED_SCORE_SORT_MIN_LENGTH) {
+        // Without NaNs, `b[1] - a[1] > 0` is `b[1] > a[1]`
+        for (let i = 1; i < length; i++) {
+            const result = results[i];
+            const score = result[1];
+            let j = i - 1;
+            while (j >= 0 && score > results[j][1]) {
+                results[j + 1] = results[j];
+                j--;
+            }
+            results[j + 1] = result;
+        }
+        return results;
+    }
+    const keys = new Float64Array(length);
+    for (let i = 0; i < length; i++) {
+        keys[i] = -results[i][1];
+    }
+    const sortedKeys = keys.slice().sort();
+    const takenSlots = new Uint32Array(length);
+    const sorted = new Array(length);
+    for (let i = 0; i < length; i++) {
+        const key = keys[i];
+        // First slot of this score's run (-0 and 0 share one, as they compare as equal)
+        let low = 0;
+        let high = length;
+        while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (sortedKeys[mid] < key) {
+                low = mid + 1;
+            }
+            else {
+                high = mid;
+            }
+        }
+        sorted[low + takenSlots[low]++] = results[i];
+    }
+    return sorted;
+}
+// Whether `a` ranks before `b`: higher score first, then lower internal id
+function ranksBefore(scores, a, b) {
+    const sa = scores[a];
+    const sb = scores[b];
+    return sa > sb || (sa === sb && a < b);
+}
+// Below this many results, a top-k request is declined: sorting them all is as fast
+const TOP_K_MIN_RESULTS = 256;
+// The `k` best accumulated results (see TopKRequest), without building and sorting a result for every document
+function selectTopK(accumulator, request) {
+    const { ids, scores } = accumulator;
+    const n = ids.length;
+    const k = request.k;
+    if (n <= TOP_K_MIN_RESULTS || k * 2 >= n) {
+        // Few results, or most of them on the page: sorting them all costs no more than selecting the page, so the
+        // request is declined and the usual results returned
+        return sortByScoreDescending(getAccumulatedScores(accumulator));
+    }
+    request.selected = true;
+    request.count = n;
+    if (k <= 0) {
+        return [];
+    }
+    for (let i = 0; i < n; i++) {
+        const score = scores[ids[i]];
+        if (score !== score) {
+            // NaN scores have no consistent order: the page is cut from the same sorts as without a request
+            return (0, utils_js_1.sortTokenScores)(sortByScoreDescending(getAccumulatedScores(accumulator))).slice(0, k);
+        }
+    }
+    // Binary heap of the best `k` ids so far, the one ranking last at the root
+    const heap = new Int32Array(k);
+    let size = 0;
+    for (let i = 0; i < n; i++) {
+        const id = ids[i];
+        if (size < k) {
+            // Sift up
+            let child = size++;
+            while (child > 0) {
+                const parent = (child - 1) >> 1;
+                if (!ranksBefore(scores, heap[parent], id)) {
+                    break;
+                }
+                heap[child] = heap[parent];
+                child = parent;
+            }
+            heap[child] = id;
+        }
+        else if (ranksBefore(scores, id, heap[0])) {
+            // Replace the root and sift down
+            let parent = 0;
+            for (;;) {
+                let child = 2 * parent + 1;
+                if (child >= k) {
+                    break;
+                }
+                if (child + 1 < k && ranksBefore(scores, heap[child], heap[child + 1])) {
+                    child++;
+                }
+                if (!ranksBefore(scores, id, heap[child])) {
+                    break;
+                }
+                heap[parent] = heap[child];
+                parent = child;
+            }
+            heap[parent] = id;
+        }
+    }
+    const best = Array.from(heap);
+    best.sort((a, b) => (ranksBefore(scores, a, b) ? -1 : 1));
+    const results = new Array(k);
+    for (let i = 0; i < k; i++) {
+        results[i] = [best[i], scores[best[i]]];
+    }
+    return results;
+}
+// Prefix-expanded words (the query token is a strict prefix of the indexed word) score at a demoted weight so that documents matching the full query token always outrank partial, prefix-only matches.
+const PREFIX_EXPANSION_SCORE_DEMOTION = 0.5;
+function bm25Idf(documentFrequency, docsCount) {
+    return Math.log(1 + (docsCount - documentFrequency + 0.5) / (documentFrequency + 0.5));
+}
+// Demotion factor for a prefix-expanded word. Beyond the flat demotion, the word's effective IDF is capped at the exact token's IDF (Lucene blends term statistics across expansions the same way): a rare expansion must not outscore the exact token just because it appears in fewer documents.
+function prefixExpansionDemotion(tokenDf, wordDf, docsCount) {
+    if (tokenDf === undefined) {
+        return PREFIX_EXPANSION_SCORE_DEMOTION;
+    }
+    const wordIdf = bm25Idf(wordDf, docsCount);
+    if (!wordIdf) {
+        return PREFIX_EXPANSION_SCORE_DEMOTION;
+    }
+    return PREFIX_EXPANSION_SCORE_DEMOTION * Math.min(1, bm25Idf(tokenDf, docsCount) / wordIdf);
+}
+// Demotion of a prefix-expanded `word` of `token`: the document frequencies come from the corpus statistics when the
+// index has them, and from the radix search result (which holds the postings of each matched word) otherwise.
+function expansionDemotion(stats, prop, token, word, searchResult, docsCount) {
+    if (stats) {
+        const tokenDf = stats.documentFrequency(prop, token);
+        return prefixExpansionDemotion(tokenDf > 0 ? tokenDf : undefined, stats.documentFrequency(prop, word), docsCount);
+    }
+    return prefixExpansionDemotion((0, utils_js_1.getOwnProperty)(searchResult, token)?.length, searchResult[word].length, docsCount);
+}
+function searchThresholdZero(index, tokens, propertiesToSearch, exact, tolerance, boost, relevance, docsCount, whereFiltersIDs, topK) {
+    const stats = getIndexCorpusStatistics(index);
+    const candidateIds = new Set();
+    const matchingProperties = [];
+    // The radix search results of each matching property, one per token, and their term frequencies (frozen properties)
+    const matchingSearchResults = [];
+    const matchingSearchTfs = [];
+    for (const prop of propertiesToSearch) {
+        if (!(prop in index.indexes)) {
+            continue;
+        }
+        const tree = index.indexes[prop];
+        if (tree.type !== 'Radix') {
+            throw (0, errors_js_1.createError)('WRONG_SEARCH_PROPERTY_TYPE', prop);
+        }
+        const boostPerProperty = boost[prop] ?? 1;
+        if (boostPerProperty <= 0) {
+            throw (0, errors_js_1.createError)('INVALID_BOOST_VALUE', boostPerProperty);
+        }
+        const tokenLength = tokens.length;
+        const searchResults = new Array(tokenLength);
+        const searchTfs = new Array(tokenLength);
+        const postingsCounts = new Array(tokenLength);
+        const frozen = getFrozenSegments(index, prop) !== undefined;
+        let hasEmptyToken = false;
+        for (let i = 0; i < tokenLength; i++) {
+            const tfs = frozen ? {} : undefined;
+            const searchResult = findWords(index, prop, tree.node, tokens[i], exact, tolerance, tfs);
+            searchResults[i] = searchResult;
+            searchTfs[i] = tfs;
+            let postingsCount = 0;
+            for (const word in searchResult) {
+                postingsCount += searchResult[word].length;
+            }
+            if (!postingsCount) {
+                hasEmptyToken = true;
+                break;
+            }
+            postingsCounts[i] = postingsCount;
+        }
+        if (hasEmptyToken) {
+            continue;
+        }
+        // Intersect starting from the token with the fewest postings, so that the sets stay as small as possible
+        const tokenOrder = Array.from(tokens.keys()).sort((a, b) => postingsCounts[a] - postingsCounts[b]);
+        let propertyIntersection;
+        for (let i = 0; i < tokenLength; i++) {
+            propertyIntersection = collectFindResultIds(searchResults[tokenOrder[i]], propertyIntersection);
+            if (!propertyIntersection.size) {
+                break;
+            }
+        }
+        if (!propertyIntersection || !propertyIntersection.size) {
+            continue;
+        }
+        matchingProperties.push(prop);
+        matchingSearchResults.push(searchResults);
+        matchingSearchTfs.push(searchTfs);
+        for (const id of propertyIntersection) {
+            if (!whereFiltersIDs || whereFiltersIDs.has(id)) {
+                candidateIds.add(id);
+            }
+        }
+    }
+    if (!candidateIds.size) {
+        return [];
+    }
+    const accumulator = getScoreAccumulator(index);
+    const matchingPropertiesLength = matchingProperties.length;
+    for (let p = 0; p < matchingPropertiesLength; p++) {
+        const prop = matchingProperties[p];
+        const searchResults = matchingSearchResults[p];
+        const searchTfs = matchingSearchTfs[p];
+        const boostPerProperty = boost[prop] ?? 1;
+        const tokenLength = tokens.length;
+        for (let i = 0; i < tokenLength; i++) {
+            const token = tokens[i];
+            const searchResult = searchResults[i];
+            const tfs = searchTfs[i];
+            const words = Object.keys(searchResult);
+            for (let j = 0; j < words.length; j++) {
+                const word = words[j];
+                // candidateIds is already restricted to whereFiltersIDs, so it is the only filter needed here.
+                scoreTermIds(index, prop, word, searchResult[word], docsCount, relevance, accumulator, boostPerProperty *
+                    (word === token ? 1 : expansionDemotion(stats, prop, token, word, searchResult, docsCount)), candidateIds, false, tfs?.[word]);
+            }
+        }
+    }
+    if (topK) {
+        return selectTopK(accumulator, topK);
+    }
+    return sortByScoreDescending(getAccumulatedScores(accumulator));
+}
+function search(index, term, tokenizer, language, propertiesToSearch, exact, tolerance, boost, relevance, docsCount, whereFiltersIDs, threshold = 0, prefix = true, topK) {
+    const stats = getIndexCorpusStatistics(index);
+    if (stats) {
+        docsCount = stats.docsCount;
+    }
+    const tokens = (0, utils_js_1.uniqueTokens)(tokenizer.tokenize(term, language));
+    const keywordsCount = tokens.length || 1;
+    if (!tokens.length && !term) {
+        tokens.push('');
+    }
+    const radixExact = term ? exact || (!prefix && !tolerance) : false;
+    if (!threshold && tokens.length > 1) {
+        return searchThresholdZero(index, tokens, propertiesToSearch, radixExact, tolerance, boost, relevance, docsCount, whereFiltersIDs, topK);
+    }
+    // Per-property keyword match counts are only needed to find the documents that match all the keywords in at least
+    // one property, which the threshold handling below skips when every result is returned anyway.
+    const trackKeywordMatches = threshold !== 1 && !(threshold === 0 && keywordsCount === 1);
+    // Track which tokens were found in the search
+    const tokenFoundMap = new Map();
+    const accumulator = getScoreAccumulator(index);
+    for (const prop of propertiesToSearch) {
+        if (!(prop in index.indexes)) {
+            continue;
+        }
+        const tree = index.indexes[prop];
+        const { type } = tree;
+        if (type !== 'Radix') {
+            throw (0, errors_js_1.createError)('WRONG_SEARCH_PROPERTY_TYPE', prop);
+        }
+        const boostPerProperty = boost[prop] ?? 1;
+        if (boostPerProperty <= 0) {
+            throw (0, errors_js_1.createError)('INVALID_BOOST_VALUE', boostPerProperty);
+        }
+        // Count keyword matches per document within this property
+        if (trackKeywordMatches) {
+            startPropertyMatches(accumulator);
+        }
+        // Process each token in the search term
+        const tokenLength = tokens.length;
+        const frozen = getFrozenSegments(index, prop) !== undefined;
+        for (let i = 0; i < tokenLength; i++) {
+            const token = tokens[i];
+            const tfs = frozen ? {} : undefined;
+            const searchResult = findWords(index, prop, tree.node, token, radixExact, tolerance, tfs);
+            // See if this token was found (for threshold=0 filtering)
+            const termsFound = Object.keys(searchResult);
+            if (termsFound.length > 0) {
+                tokenFoundMap.set(token, true);
+            }
+            // Process each matching term
+            const termsFoundLength = termsFound.length;
+            for (let j = 0; j < termsFoundLength; j++) {
+                const word = termsFound[j];
+                const ids = searchResult[word];
+                scoreTermIds(index, prop, word, ids, docsCount, relevance, accumulator, boostPerProperty *
+                    (word === token ? 1 : expansionDemotion(stats, prop, token, word, searchResult, docsCount)), whereFiltersIDs, trackKeywordMatches, tfs?.[word]);
+            }
+        }
+        if (trackKeywordMatches) {
+            markFullMatches(accumulator, keywordsCount);
+        }
+    }
+    // Every result is returned: only the best ones are needed
+    if (topK && (threshold === 1 || (threshold === 0 && keywordsCount === 1))) {
+        return selectTopK(accumulator, topK);
+    }
+    // Convert to array and sort by score
+    const results = sortByScoreDescending(getAccumulatedScores(accumulator));
+    // Documents that have all keywords in at least one property are marked with the search's stamp
+    const { fullMatchMarks, stamp } = accumulator;
+    if (results.length === 0) {
+        return [];
+    }
+    // If threshold is 1, return all results
+    if (threshold === 1) {
+        return results;
+    }
+    // For threshold=0, check if all tokens were found
+    if (threshold === 0) {
+        // Quick return for single tokens - already validated
+        if (keywordsCount === 1) {
+            return results;
+        }
+        // For multiple tokens, verify that ALL tokens were found
+        // If any token wasn't found, return an empty result
+        for (const token of tokens) {
+            if (!tokenFoundMap.get(token)) {
+                return [];
+            }
+        }
+        // Find documents that have all keywords in at least one property
+        return results.filter(([id]) => fullMatchMarks?.[id] === stamp);
+    }
+    // Find documents that have all keywords in at least one property
+    const fullMatches = [];
+    const remainingResults = [];
+    const resultsLength = results.length;
+    for (let i = 0; i < resultsLength; i++) {
+        const result = results[i];
+        if (fullMatchMarks?.[result[0]] === stamp) {
+            fullMatches.push(result);
+        }
+        else {
+            remainingResults.push(result);
+        }
+    }
+    // If we have full matches and threshold < 1, return full matches plus a percentage of partial matches
+    if (fullMatches.length > 0) {
+        const additionalResults = Math.ceil(remainingResults.length * threshold);
+        return [...fullMatches, ...remainingResults.slice(0, additionalResults)];
+    }
+    // If no full matches, return all results
+    return results;
+}
+function searchSuggestions(index, queryTokens, propertiesToSearch, boost, relevance, docsCount, whereFiltersIDs) {
+    const stats = getIndexCorpusStatistics(index);
+    if (stats) {
+        docsCount = stats.docsCount;
+    }
+    const matches = new Map();
+    const tokenCount = queryTokens.length;
+    for (const prop of propertiesToSearch) {
+        if (!(prop in index.indexes)) {
+            continue;
+        }
+        const tree = index.indexes[prop];
+        if (tree.type !== 'Radix') {
+            throw (0, errors_js_1.createError)('WRONG_SEARCH_PROPERTY_TYPE', prop);
+        }
+        const boostPerProperty = boost[prop] ?? 1;
+        if (boostPerProperty <= 0) {
+            throw (0, errors_js_1.createError)('INVALID_BOOST_VALUE', boostPerProperty);
+        }
+        const avgFieldLength = getAvgFieldLength(index, prop);
+        const fieldLengths = index.fieldLengths[prop];
+        const frequencies = index.frequencies[prop];
+        for (let i = 0; i < tokenCount; i++) {
+            const { token, exact, tolerance, completion } = queryTokens[i];
+            const wholeWordWithTolerance = exact && tolerance > 0;
+            const tfs = getFrozenSegments(index, prop) ? {} : undefined;
+            const searchResult = findWords(index, prop, tree.node, token, exact && !wholeWordWithTolerance, tolerance, tfs);
+            const words = Object.keys(searchResult);
+            const tokenDocumentFrequency = stats
+                ? stats.documentFrequency(prop, token) || undefined
+                : (0, utils_js_1.getOwnProperty)(searchResult, token)?.length;
+            for (let j = 0; j < words.length; j++) {
+                const word = words[j];
+                const ids = searchResult[word];
+                if (!ids.length) {
+                    continue;
+                }
+                if (wholeWordWithTolerance &&
+                    word !== token &&
+                    (Math.abs(word.length - token.length) > tolerance || (0, levenshtein_js_1.levenshtein)(token, word) > tolerance)) {
+                    continue;
+                }
+                const wordBoost = boostPerProperty *
+                    (word === token
+                        ? 1
+                        : prefixExpansionDemotion(tokenDocumentFrequency, stats ? stats.documentFrequency(prop, word) : ids.length, docsCount));
+                const termOccurrences = getTermDocumentFrequency(index, prop, word);
+                const wordTfs = tfs?.[word];
+                for (let k = 0; k < ids.length; k++) {
+                    const internalId = ids[k];
+                    if (whereFiltersIDs && !whereFiltersIDs.has(internalId)) {
+                        continue;
+                    }
+                    const tf = wordTfs ? wordTfs[k] : (frequencies?.[internalId]?.[word] ?? 0);
+                    const score = (0, algorithms_js_1.BM25)(tf, termOccurrences, docsCount, fieldLengths[internalId], avgFieldLength, relevance) * wordBoost;
+                    let match = matches.get(internalId);
+                    if (!match) {
+                        match = {
+                            words: new Array(tokenCount).fill(undefined),
+                            wordScores: new Array(tokenCount).fill(0),
+                            matchedTokens: 0,
+                            score: 0
+                        };
+                        matches.set(internalId, match);
+                    }
+                    match.score += score;
+                    if (completion) {
+                        const completions = match.completions ?? (match.completions = new Map());
+                        completions.set(word, (completions.get(word) ?? 0) + score);
+                    }
+                    // Of two words that score the same, the smaller one wins: the choice must not depend on the order the
+                    // index lists the words in (for a radix tree, the order its nodes were created in)
+                    const best = match.words[i];
+                    if (best === undefined || score > match.wordScores[i] || (score === match.wordScores[i] && word < best)) {
+                        if (match.words[i] === undefined) {
+                            match.matchedTokens++;
+                        }
+                        match.words[i] = word;
+                        match.wordScores[i] = score;
+                    }
+                }
+            }
+        }
+    }
+    return matches;
+}
+function searchByWhereClause(index, tokenizer, filters, language) {
+    const { and: andFilters, or: orFilters, not: notFilter, ...propertyFilters } = filters;
+    const logicalResults = [];
+    if (Array.isArray(andFilters)) {
+        logicalResults.push((0, utils_js_1.setIntersection)(...andFilters.map((filter) => searchByWhereClause(index, tokenizer, filter, language))));
+    }
+    else if ('and' in filters) {
+        propertyFilters.and = andFilters;
+    }
+    if (Array.isArray(orFilters)) {
+        const union = new Set();
+        for (const filter of orFilters) {
+            for (const id of searchByWhereClause(index, tokenizer, filter, language)) {
+                union.add(id);
+            }
+        }
+        logicalResults.push(union);
+    }
+    else if ('or' in filters) {
+        propertyFilters.or = orFilters;
+    }
+    if (notFilter) {
+        const notResult = searchByWhereClause(index, tokenizer, notFilter, language);
+        // All the internal document IDs that are not in the negated result
+        const result = new Set();
+        const docsCount = index.sharedInternalDocumentStore.internalIdToId.length;
+        for (let i = 1; i <= docsCount; i++) {
+            if (!notResult.has(i)) {
+                result.add(i);
+            }
+        }
+        logicalResults.push(result);
+    }
+    else if ('not' in filters) {
+        propertyFilters.not = notFilter;
+    }
+    if (logicalResults.length > 0) {
+        if (Object.keys(propertyFilters).length > 0) {
+            logicalResults.push(searchByWhereClause(index, tokenizer, propertyFilters, language));
+        }
+        return (0, utils_js_1.setIntersection)(...logicalResults);
+    }
+    // Handle regular property filters (existing logic)
+    const filterKeys = Object.keys(filters);
+    const filterKeysLength = filterKeys.length;
+    // The intersection order (and so the resulting Set iteration order) follows the keys order of this map,
+    // which historically lists the filter keys in reverse order.
+    const filtersMap = {};
+    for (let i = filterKeysLength - 1; i >= 0; i--) {
+        filtersMap[filterKeys[i]] = undefined;
+    }
+    // Whether the last computed set is owned by an index structure (and so must be copied before being returned)
+    let isSharedSet = false;
+    for (const param of filterKeys) {
+        const operation = filters[param];
+        if (typeof index.indexes[param] === 'undefined') {
+            throw (0, errors_js_1.createError)('UNKNOWN_FILTER_PROPERTY', param);
+        }
+        const { node, type, isArray } = index.indexes[param];
+        if (type === 'Bool') {
+            const idx = node;
+            filtersMap[param] = operation ? idx.true : idx.false;
+            isSharedSet = true;
+            continue;
+        }
+        if (type === 'BKD') {
+            let reqOperation;
+            if ('radius' in operation) {
+                reqOperation = 'radius';
+            }
+            else if ('polygon' in operation) {
+                reqOperation = 'polygon';
+            }
+            else {
+                throw new Error(`Invalid operation ${operation}`);
+            }
+            if (reqOperation === 'radius') {
+                const { value, coordinates, unit = 'm', inside = true, highPrecision = false } = operation[reqOperation];
+                const distanceInMeters = (0, utils_js_1.convertDistanceToMeters)(value, unit);
+                const ids = node.searchByRadius(coordinates, distanceInMeters, inside, undefined, highPrecision);
+                filtersMap[param] = addGeoResult(undefined, ids);
+            }
+            else {
+                const { coordinates, inside = true, highPrecision = false } = operation[reqOperation];
+                const ids = node.searchByPolygon(coordinates, inside, undefined, highPrecision);
+                filtersMap[param] = addGeoResult(undefined, ids);
+            }
+            isSharedSet = false;
+            continue;
+        }
+        if (type === 'Radix' && (typeof operation === 'string' || Array.isArray(operation))) {
+            let filteredIDs;
+            for (const raw of [operation].flat()) {
+                const term = tokenizer.tokenize(raw, language, param);
+                for (const t of term) {
+                    const filteredIDsResults = findWords(index, param, node, t, true, 0);
+                    filteredIDs = addFindResult(filteredIDs, filteredIDsResults);
+                }
+            }
+            filtersMap[param] = filteredIDs;
+            isSharedSet = false;
+            continue;
+        }
+        const operationKeys = Object.keys(operation);
+        if (operationKeys.length > 1) {
+            throw (0, errors_js_1.createError)('INVALID_FILTER_OPERATION', operationKeys.length);
+        }
+        if (type === 'Flat') {
+            filtersMap[param] = isArray
+                ? node.filterArrSet(operation)
+                : node.filterSet(operation);
+            isSharedSet = true;
+            continue;
+        }
+        if (type === 'AVL') {
+            const operationOpt = operationKeys[0];
+            const operationValue = operation[operationOpt];
+            let filteredIDs;
+            isSharedSet = false;
+            switch (operationOpt) {
+                case 'gt': {
+                    filteredIDs = node.greaterThan(operationValue, false);
+                    break;
+                }
+                case 'gte': {
+                    filteredIDs = node.greaterThan(operationValue, true);
+                    break;
+                }
+                case 'lt': {
+                    filteredIDs = node.lessThan(operationValue, false);
+                    break;
+                }
+                case 'lte': {
+                    filteredIDs = node.lessThan(operationValue, true);
+                    break;
+                }
+                case 'eq': {
+                    const ret = node.find(operationValue);
+                    filteredIDs = ret ?? new Set();
+                    isSharedSet = true;
+                    break;
+                }
+                case 'between': {
+                    const [min, max] = operationValue;
+                    filteredIDs = node.rangeSearch(min, max);
+                    break;
+                }
+                default:
+                    throw (0, errors_js_1.createError)('INVALID_FILTER_OPERATION', operationOpt);
+            }
+            filtersMap[param] = filteredIDs;
+        }
+    }
+    const sets = Object.values(filtersMap);
+    for (let i = 0; i < sets.length; i++) {
+        if (sets[i] === undefined) {
+            sets[i] = new Set();
+        }
+    }
+    if (sets.length === 1) {
+        // Never hand out a Set owned by an index structure
+        return isSharedSet ? new Set(sets[0]) : sets[0];
+    }
+    // AND operation: calculate the intersection between all the IDs in filterMap
+    return (0, utils_js_1.setIntersection)(...sets);
+}
+function getSearchableProperties(index) {
+    return index.searchableProperties;
+}
+function getSearchablePropertiesWithTypes(index) {
+    return index.searchablePropertiesWithTypes;
+}
+function deserializeIndexEntry(rawIndex) {
+    const { node, type, isArray } = rawIndex;
+    switch (type) {
+        case 'Radix':
+            return { type: 'Radix', node: radix_js_1.RadixTree.fromJSON(node), isArray };
+        case 'Flat':
+            return { type: 'Flat', node: flat_js_1.FlatTree.fromJSON(node), isArray };
+        case 'AVL':
+            return { type: 'AVL', node: avl_js_1.AVLTree.fromJSON(node), isArray };
+        case 'BKD':
+            return { type: 'BKD', node: bkd_js_1.BKDTree.fromJSON(node), isArray };
+        case 'Bool':
+            return { type: 'Bool', node: bool_js_1.BoolNode.fromJSON(node), isArray };
+        default:
+            return rawIndex;
+    }
+}
+function load(sharedInternalDocumentStore, raw, indexesConfig) {
+    const { indexes: rawIndexes, vectorIndexes: rawVectorIndexes, searchableProperties, searchablePropertiesWithTypes, frequencies, tokenOccurrences, avgFieldLength, fieldLengths } = raw;
+    const { unstoredValues, unstoredTerms } = deserializeUnstored(raw);
+    const frozen = deserializeFrozen(raw);
+    const indexes = {};
+    const vectorIndexes = {};
+    for (const prop of Object.keys(rawIndexes)) {
+        indexes[prop] = deserializeIndexEntry(rawIndexes[prop]);
+    }
+    for (const idx of Object.keys(rawVectorIndexes)) {
+        vectorIndexes[idx] = {
+            type: 'Vector',
+            isArray: false,
+            node: (0, vector_index_js_1.deserializeVectorIndex)(idx, rawVectorIndexes[idx], indexesConfig)
+        };
+    }
+    return {
+        sharedInternalDocumentStore,
+        indexes,
+        vectorIndexes,
+        searchableProperties,
+        searchablePropertiesWithTypes,
+        frequencies,
+        tokenOccurrences,
+        avgFieldLength,
+        fieldLengths,
+        unstoredValues,
+        unstoredTerms,
+        ...(frozen ? { frozen } : {})
+    };
+}
+async function loadAsync(sharedInternalDocumentStore, raw, indexesConfig) {
+    const { indexes: rawIndexes, vectorIndexes: rawVectorIndexes, searchableProperties, searchablePropertiesWithTypes, frequencies, tokenOccurrences, avgFieldLength, fieldLengths } = raw;
+    const { unstoredValues, unstoredTerms } = deserializeUnstored(raw);
+    const frozen = deserializeFrozen(raw);
+    const indexes = {};
+    const vectorIndexes = {};
+    const props = Object.keys(rawIndexes);
+    const vectorProps = Object.keys(rawVectorIndexes);
+    for (let i = 0; i < props.length; i++) {
+        const prop = props[i];
+        indexes[prop] = deserializeIndexEntry(rawIndexes[prop]);
+        if (i < props.length - 1 || vectorProps.length > 0) {
+            await (0, utils_js_1.yieldToEventLoop)();
+        }
+    }
+    for (let i = 0; i < vectorProps.length; i++) {
+        const idx = vectorProps[i];
+        vectorIndexes[idx] = {
+            type: 'Vector',
+            isArray: false,
+            node: (0, vector_index_js_1.deserializeVectorIndex)(idx, rawVectorIndexes[idx], indexesConfig)
+        };
+        if (i < vectorProps.length - 1) {
+            await (0, utils_js_1.yieldToEventLoop)();
+        }
+    }
+    return {
+        sharedInternalDocumentStore,
+        indexes,
+        vectorIndexes,
+        searchableProperties,
+        searchablePropertiesWithTypes,
+        frequencies,
+        tokenOccurrences,
+        avgFieldLength,
+        fieldLengths,
+        unstoredValues,
+        unstoredTerms,
+        ...(frozen ? { frozen } : {})
+    };
+}
+function save(index) {
+    const { indexes, vectorIndexes, searchableProperties, searchablePropertiesWithTypes, frequencies, tokenOccurrences: _tokenOccurrences, avgFieldLength, fieldLengths, unstoredValues, unstoredTerms } = index;
+    const dumpVectorIndexes = {};
+    for (const idx of Object.keys(vectorIndexes)) {
+        dumpVectorIndexes[idx] = vectorIndexes[idx].node.toJSON();
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const savedIndexes = {};
+    for (const name of Object.keys(indexes)) {
+        const { type, node, isArray } = indexes[name];
+        if (type === 'Flat' || type === 'Radix' || type === 'AVL' || type === 'BKD' || type === 'Bool') {
+            savedIndexes[name] = {
+                type,
+                node: node.toJSON(),
+                isArray
+            };
+        }
+        else {
+            savedIndexes[name] = indexes[name];
+            savedIndexes[name].node = savedIndexes[name].node.toJSON();
+        }
+    }
+    return {
+        indexes: savedIndexes,
+        vectorIndexes: dumpVectorIndexes,
+        searchableProperties,
+        searchablePropertiesWithTypes,
+        frequencies,
+        tokenOccurrences: {},
+        avgFieldLength,
+        fieldLengths,
+        unstoredValues: unstoredValues ?? {},
+        unstoredTerms: serializeUnstoredTerms(unstoredTerms ?? {}),
+        // Only written when there are frozen segments, so that the snapshots of other indexes do not change
+        ...(index.frozen && Object.keys(index.frozen).length > 0 ? { frozen: serializeFrozen(index.frozen) } : {})
+    };
+}
+function serializeFrozen(frozen) {
+    const serialized = {};
+    for (const prop of Object.keys(frozen)) {
+        serialized[prop] = frozen[prop].map(frozen_js_1.serializeFrozenSegment);
+    }
+    return serialized;
+}
+function deserializeFrozen(raw) {
+    const rawFrozen = raw.frozen;
+    if (!rawFrozen) {
+        return undefined;
+    }
+    const frozen = {};
+    for (const prop of Object.keys(rawFrozen)) {
+        frozen[prop] = rawFrozen[prop].map(frozen_js_1.deserializeFrozenSegment);
+    }
+    return frozen;
+}
+/** Automatic freezes add a segment per property until there are this many, then merge them all into one. */
+exports.MAX_FROZEN_SEGMENTS = 8;
+/**
+ * Freezes the mutable tail of every string property: its radix tree postings and term frequencies become a frozen
+ * segment, and the tail starts over empty. With `merge`, the new segment also takes in every existing segment of
+ * the property, leaving one segment without tombstones; otherwise it is added after them, unless that would make
+ * more than MAX_FROZEN_SEGMENTS. Scores do not change: frozen postings are read in the order the mutable index
+ * held them, with the same term frequencies.
+ */
+function freezeIndex(index, merge) {
+    for (const prop of Object.keys(index.indexes)) {
+        const entry = index.indexes[prop];
+        if (entry.type !== 'Radix') {
+            continue;
+        }
+        const tree = entry.node;
+        const frequencies = index.frequencies[prop] ?? {};
+        const fieldLengths = index.fieldLengths[prop] ?? {};
+        const segments = index.frozen?.[prop] ?? [];
+        // Documents of the tail: every document inserted with the property since the last freeze has an entry in
+        // `frequencies` (reset on each freeze), so its keys are the tail, not the whole insertion history. Integer keys
+        // are listed in ascending order; sort anyway if they are not, to keep the segment's document order.
+        const documents = [];
+        let sorted = true;
+        for (const key of Object.keys(frequencies)) {
+            const id = +key;
+            if (frequencies[id] !== undefined) {
+                if (documents.length > 0 && id < documents[documents.length - 1]) {
+                    sorted = false;
+                }
+                documents.push(id);
+            }
+        }
+        if (!sorted) {
+            documents.sort((a, b) => a - b);
+        }
+        const hasTail = documents.length > 0 || tree.postings.size > 0;
+        const needsMerge = segments.length > 1 || segments.some((segment) => segment.deleted > 0);
+        if (!hasTail && !(merge && needsMerge)) {
+            continue;
+        }
+        const tail = {
+            postings: tree.postings,
+            tf: (id, term) => frequencies[id]?.[term] ?? 0,
+            documents
+        };
+        let next;
+        if (merge || segments.length + 1 > exports.MAX_FROZEN_SEGMENTS) {
+            next = [(0, frozen_js_1.mergeSegments)(segments, hasTail ? tail : undefined, fieldLengths)];
+        }
+        else {
+            next = [...segments, (0, frozen_js_1.mergeSegments)([], tail, fieldLengths)];
+        }
+        index.frozen ??= {};
+        index.frozen[prop] = next.filter((segment) => segment.docCount > 0 || segment.terms.length > 0);
+        index.indexes[prop] = { type: 'Radix', node: new radix_js_1.RadixTree(), isArray: entry.isArray };
+        index.frequencies[prop] = {};
+        // Frozen documents are removed by tombstoning them: their terms are no longer needed
+        if (index.unstoredTerms?.[prop]) {
+            delete index.unstoredTerms[prop];
+        }
+    }
+}
+function serializeUnstoredTerms(unstoredTerms) {
+    const serialized = {};
+    for (const prop of Object.keys(unstoredTerms)) {
+        const { terms, docs } = unstoredTerms[prop];
+        const serializedDocs = {};
+        for (const internalId of Object.keys(docs)) {
+            serializedDocs[internalId] = Array.from(docs[internalId]);
+        }
+        serialized[prop] = { terms, docs: serializedDocs };
+    }
+    return serialized;
+}
+// Indexes saved before `store.exclude` existed have no unstored values
+function deserializeUnstored(raw) {
+    const { unstoredValues, unstoredTerms: rawUnstoredTerms } = raw;
+    const unstoredTerms = {};
+    for (const prop of Object.keys(rawUnstoredTerms ?? {})) {
+        const { terms, docs: rawDocs } = rawUnstoredTerms[prop];
+        const termIds = new Map();
+        for (let i = 0; i < terms.length; i++) {
+            termIds.set(terms[i], i);
+        }
+        const docs = {};
+        for (const internalId of Object.keys(rawDocs)) {
+            docs[internalId] = Uint32Array.from(rawDocs[internalId]);
+        }
+        unstoredTerms[prop] = { terms, termIds, docs };
+    }
+    return { unstoredValues: unstoredValues ?? {}, unstoredTerms };
+}
+function getTermDocumentFrequency(index, prop, term) {
+    const stats = getIndexCorpusStatistics(index);
+    if (stats) {
+        return stats.documentFrequency(prop, term);
+    }
+    const treeIndex = index.indexes[prop];
+    if (treeIndex?.type === 'Radix') {
+        let df = treeIndex.node.getDocumentFrequency(term);
+        const segments = getFrozenSegments(index, prop);
+        if (segments) {
+            for (let i = 0; i < segments.length; i++) {
+                const ordinal = (0, frozen_js_1.termOrdinal)(segments[i], term);
+                if (ordinal !== -1) {
+                    df += (0, frozen_js_1.liveDocumentFrequency)(segments[i], ordinal);
+                }
+            }
+        }
+        return df;
+    }
+    const stored = index.tokenOccurrences[prop]?.[term];
+    return typeof stored === 'number' ? stored : 0;
+}
+function createIndex() {
+    return {
+        create,
+        insert,
+        remove,
+        removeUnstored,
+        insertDocumentScoreParameters,
+        insertTokenScoreParameters,
+        removeDocumentScoreParameters,
+        removeTokenScoreParameters,
+        calculateResultScores,
+        search,
+        supportsSuggestions: true,
+        searchByWhereClause,
+        getSearchableProperties,
+        getSearchablePropertiesWithTypes,
+        load,
+        loadAsync,
+        save
+    };
+}
+function addGeoResult(set, ids) {
+    if (!set) {
+        set = new Set();
+    }
+    const idsLength = ids.length;
+    for (let i = 0; i < idsLength; i++) {
+        const entry = ids[i].docIDs;
+        const idsLength = entry.length;
+        for (let j = 0; j < idsLength; j++) {
+            set.add(entry[j]);
+        }
+    }
+    return set;
+}
+function createGeoTokenScores(ids, centerPoint, highPrecision = false) {
+    const distanceFn = highPrecision ? bkd_js_1.BKDTree.vincentyDistance : bkd_js_1.BKDTree.haversineDistance;
+    const results = [];
+    // Calculate distances for all results to find the maximum
+    const distances = [];
+    for (const { point } of ids) {
+        distances.push(distanceFn(centerPoint, point));
+    }
+    const maxDistance = Math.max(...distances);
+    // Create results with inverse distance scores (higher score = closer)
+    let index = 0;
+    for (const { docIDs } of ids) {
+        const distance = distances[index];
+        // Use inverse score: closer points get higher scores
+        // Add 1 to avoid division by zero for points at exact center
+        const score = maxDistance - distance + 1;
+        for (const docID of docIDs) {
+            results.push([docID, score]);
+        }
+        index++;
+    }
+    // Sort by score (higher first - closer points)
+    results.sort((a, b) => b[1] - a[1]);
+    return results;
+}
+function isGeosearchOnlyQuery(filters, index) {
+    const filterKeys = Object.keys(filters);
+    if (filterKeys.length !== 1) {
+        return { isGeoOnly: false };
+    }
+    const param = filterKeys[0];
+    const operation = filters[param];
+    if (typeof index.indexes[param] === 'undefined') {
+        return { isGeoOnly: false };
+    }
+    const { type } = index.indexes[param];
+    if (type === 'BKD' && operation && ('radius' in operation || 'polygon' in operation)) {
+        return { isGeoOnly: true, geoProperty: param, geoOperation: operation };
+    }
+    return { isGeoOnly: false };
+}
+function searchByGeoWhereClause(index, filters) {
+    const indexTyped = index;
+    const geoInfo = isGeosearchOnlyQuery(filters, indexTyped);
+    if (!geoInfo.isGeoOnly || !geoInfo.geoProperty || !geoInfo.geoOperation) {
+        return null;
+    }
+    const { node } = indexTyped.indexes[geoInfo.geoProperty];
+    const operation = geoInfo.geoOperation;
+    // Cast node to BKDTree since we already verified it's type 'BKD'
+    const bkdNode = node;
+    let results;
+    if ('radius' in operation) {
+        const { value, coordinates, unit = 'm', inside = true, highPrecision = false } = operation.radius;
+        const centerPoint = coordinates;
+        const distanceInMeters = (0, utils_js_1.convertDistanceToMeters)(value, unit);
+        results = bkdNode.searchByRadius(centerPoint, distanceInMeters, inside, 'asc', highPrecision);
+        return createGeoTokenScores(results, centerPoint, highPrecision);
+    }
+    else if ('polygon' in operation) {
+        const { coordinates, inside = true, highPrecision = false } = operation.polygon;
+        results = bkdNode.searchByPolygon(coordinates, inside, 'asc', highPrecision);
+        const centroid = bkd_js_1.BKDTree.calculatePolygonCentroid(coordinates);
+        return createGeoTokenScores(results, centroid, highPrecision);
+    }
+    return null;
+}
+function addFindResult(set, filteredIDsResults) {
+    if (!set) {
+        set = new Set();
+    }
+    const keys = Object.keys(filteredIDsResults);
+    const keysLength = keys.length;
+    for (let i = 0; i < keysLength; i++) {
+        const ids = filteredIDsResults[keys[i]];
+        const idsLength = ids.length;
+        for (let j = 0; j < idsLength; j++) {
+            set.add(ids[j]);
+        }
+    }
+    return set;
+}
+//# sourceMappingURL=index.js.map

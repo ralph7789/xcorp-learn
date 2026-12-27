@@ -1,0 +1,55 @@
+// ../shared/frontmatter-code.ts
+/** whether an MDX file has frontmatter in code, `export const frontmatter = {...}` */
+function hasFrontmatterCode(source) {
+	return /^export const frontmatter\b/m.test(source);
+}
+/**
+* The frontmatter in code of an ESM block, `export const frontmatter = ...`, as the module of `frontmatter(props = {})`:
+* with the imports it reads and the exports before it in the block. `remove` is what to leave out of the block.
+*
+* @param imports - the imports of the document with their code, they are hoisted
+*/
+function frontmatterModule(block, statements, imports) {
+	let body = "";
+	const declarations = [];
+	for (const statement of statements) {
+		if (statement.type !== "ExportNamedDeclaration" || !statement.declaration) continue;
+		const { declaration } = statement;
+		body += `${block.slice(declaration.start, declaration.end)}\n`;
+		declarations.push(declaration);
+		if (declaration.type !== "VariableDeclaration") continue;
+		const [first, second] = declaration.declarations;
+		if (first.id.type !== "Identifier" || first.id.name !== "frontmatter") continue;
+		const names = /* @__PURE__ */ new Set();
+		collectNames(declarations, names);
+		let code = "";
+		for (const [item, text] of imports) if (item.specifiers.some(({ local }) => names.has(local.name))) code += `${text}\n`;
+		const fn = `(props = {}) => {\n${body}return frontmatter;\n}`;
+		return {
+			module: `${code}export const frontmatter = ${fn};`,
+			imports: code,
+			fn,
+			remove: second ? [first.start, second.start] : [statement.start, statement.end]
+		};
+	}
+}
+function collectNames(node, out) {
+	if (typeof node !== "object" || node === null) return;
+	if ("type" in node && (node.type === "Identifier" || node.type === "JSXIdentifier") && "name" in node) out.add(node.name);
+	for (const value of Object.values(node)) collectNames(value, out);
+}
+/**
+* The data of a meta file from its exports: the default export, which can be a function of the params of its folder,
+* and the `staticParams` as a named export or in its data.
+*/
+function metaModule({ default: data, staticParams = data?.staticParams }) {
+	if (typeof data === "function") return {
+		data: { staticParams },
+		dataAt: data
+	};
+	return { data: staticParams ? {
+		...data,
+		staticParams
+	} : data };
+}
+export { hasFrontmatterCode as n, metaModule as r, frontmatterModule as t };

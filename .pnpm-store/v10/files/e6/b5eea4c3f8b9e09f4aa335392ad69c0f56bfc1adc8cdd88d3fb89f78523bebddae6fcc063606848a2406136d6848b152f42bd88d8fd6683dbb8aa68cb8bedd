@@ -1,0 +1,218 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.getFacets = getFacets;
+const errors_js_1 = require("../errors.js");
+const utils_js_1 = require("../utils.js");
+const store_js_1 = require("./store.js");
+function sortAsc(a, b) {
+    return a[1] - b[1];
+}
+function sortDesc(a, b) {
+    return b[1] - a[1];
+}
+function sortingPredicateBuilder(order = 'desc') {
+    return order.toLowerCase() === 'asc' ? sortAsc : sortDesc;
+}
+function getValueAtPath(doc, pathParts) {
+    let value = doc;
+    for (let i = 0; i < pathParts.length; i++) {
+        if (value === null || value === undefined || typeof value !== 'object') {
+            return undefined;
+        }
+        value = value[pathParts[i]];
+    }
+    return value;
+}
+function toFacetKey(facetValue, defaultValue) {
+    if (typeof facetValue === 'string') {
+        return facetValue;
+    }
+    return facetValue?.toString() ?? defaultValue;
+}
+function prepareRanges(ranges) {
+    const prepared = Array.from({ length: ranges.length });
+    for (let i = 0; i < ranges.length; i++) {
+        const range = ranges[i];
+        prepared[i] = {
+            from: range.from,
+            to: range.to,
+            key: `${range.from}-${range.to}`
+        };
+    }
+    return prepared;
+}
+function finalizeRangeCounts(ranges, counts) {
+    const values = {};
+    for (let i = 0; i < ranges.length; i++) {
+        values[ranges[i].key] = 0;
+    }
+    for (let i = 0; i < ranges.length; i++) {
+        const key = ranges[i].key;
+        values[key] += counts[i];
+    }
+    return { count: Object.keys(values).length, values };
+}
+function prepareFacet(facet, facetsConfig, propertyType, pathParts) {
+    const getFacetValue = pathParts
+        ? (doc) => getValueAtPath(doc, pathParts)
+        : (doc) => doc[facet];
+    switch (propertyType) {
+        case 'number': {
+            const { ranges } = facetsConfig[facet];
+            const preparedRanges = prepareRanges(ranges);
+            const rangesLength = preparedRanges.length;
+            const counts = new Array(rangesLength).fill(0);
+            return {
+                process: (doc) => {
+                    const facetValue = getFacetValue(doc);
+                    if (typeof facetValue !== 'number') {
+                        return;
+                    }
+                    for (let i = 0; i < rangesLength; i++) {
+                        const range = preparedRanges[i];
+                        if (facetValue >= range.from && facetValue <= range.to) {
+                            counts[i]++;
+                        }
+                    }
+                },
+                finalize: () => finalizeRangeCounts(preparedRanges, counts)
+            };
+        }
+        case 'number[]': {
+            const { ranges } = facetsConfig[facet];
+            const preparedRanges = prepareRanges(ranges);
+            const rangesLength = preparedRanges.length;
+            const counts = new Array(rangesLength).fill(0);
+            // Ranges sharing the same key are counted once per document, by the first of them
+            const isDuplicateRange = new Array(rangesLength).fill(false);
+            for (let i = 0; i < rangesLength; i++) {
+                for (let j = 0; j < i; j++) {
+                    if (preparedRanges[j].key === preparedRanges[i].key) {
+                        isDuplicateRange[i] = true;
+                        break;
+                    }
+                }
+            }
+            const lastDoc = new Array(rangesLength).fill(-1);
+            let docIndex = 0;
+            return {
+                process: (doc) => {
+                    const facetValue = getFacetValue(doc);
+                    if (!Array.isArray(facetValue)) {
+                        return;
+                    }
+                    const currentDoc = docIndex++;
+                    for (let i = 0; i < facetValue.length; i++) {
+                        const value = facetValue[i];
+                        for (let j = 0; j < rangesLength; j++) {
+                            const range = preparedRanges[j];
+                            if (lastDoc[j] !== currentDoc && !isDuplicateRange[j] && value >= range.from && value <= range.to) {
+                                counts[j]++;
+                                lastDoc[j] = currentDoc;
+                            }
+                        }
+                    }
+                },
+                finalize: () => finalizeRangeCounts(preparedRanges, counts)
+            };
+        }
+        case 'boolean':
+        case 'enum':
+        case 'string':
+        case 'boolean[]':
+        case 'enum[]':
+        case 'string[]': {
+            const isArrayType = propertyType.endsWith('[]');
+            const defaultValue = propertyType === 'boolean' || propertyType === 'boolean[]' ? 'false' : '';
+            const counters = new Map();
+            let docIndex = 0;
+            const process = isArrayType
+                ? (doc) => {
+                    const facetValue = getFacetValue(doc);
+                    if (!Array.isArray(facetValue)) {
+                        return;
+                    }
+                    const currentDoc = docIndex++;
+                    for (let i = 0; i < facetValue.length; i++) {
+                        const key = toFacetKey(facetValue[i], defaultValue);
+                        const counter = counters.get(key);
+                        if (counter === undefined) {
+                            counters.set(key, { count: 1, lastDoc: currentDoc });
+                        }
+                        else if (counter.lastDoc !== currentDoc) {
+                            counter.count++;
+                            counter.lastDoc = currentDoc;
+                        }
+                    }
+                }
+                : (doc) => {
+                    const key = toFacetKey(getFacetValue(doc), defaultValue);
+                    const counter = counters.get(key);
+                    if (counter === undefined) {
+                        counters.set(key, { count: 1, lastDoc: 0 });
+                    }
+                    else {
+                        counter.count++;
+                    }
+                };
+            let sortingPredicate;
+            let offset = 0;
+            let limit = 10;
+            if (propertyType === 'string') {
+                const stringFacetDefinition = facetsConfig[facet];
+                sortingPredicate = sortingPredicateBuilder(stringFacetDefinition.sort);
+                offset = stringFacetDefinition.offset ?? 0;
+                limit = stringFacetDefinition.limit ?? 10;
+            }
+            const finalize = () => {
+                const values = {};
+                for (const [key, counter] of counters) {
+                    (0, utils_js_1.setOwnValue)(values, key, counter.count);
+                }
+                const count = Object.keys(values).length;
+                if (sortingPredicate === undefined) {
+                    return { count, values };
+                }
+                return {
+                    count,
+                    values: Object.fromEntries(Object.entries(values)
+                        .sort(sortingPredicate)
+                        .slice(offset, offset + limit))
+                };
+            };
+            return { process, finalize };
+        }
+        default:
+            throw (0, errors_js_1.createError)('FACET_NOT_SUPPORTED', propertyType);
+    }
+}
+function getFacets(zbsearch, results, facetsConfig) {
+    const facets = {};
+    const facetKeys = Object.keys(facetsConfig);
+    const properties = zbsearch.index.getSearchablePropertiesWithTypes(zbsearch.data.index);
+    const docs = zbsearch.data.docs.docs;
+    const preparedFacets = Array.from({ length: facetKeys.length });
+    for (let i = 0; i < facetKeys.length; i++) {
+        const facet = facetKeys[i];
+        const pathParts = facet.includes('.') ? facet.split('.') : null;
+        preparedFacets[i] = prepareFacet(facet, facetsConfig, properties[facet], pathParts);
+        // After the type check: vectors are never facets, stored or not
+        (0, store_js_1.assertPropertyIsStored)(zbsearch, facet, 'facets');
+    }
+    const resultsLength = results.length;
+    const facetsLength = preparedFacets.length;
+    for (let i = 0; i < resultsLength; i++) {
+        const doc = docs[results[i][0]];
+        if (!doc) {
+            continue;
+        }
+        for (let j = 0; j < facetsLength; j++) {
+            preparedFacets[j].process(doc);
+        }
+    }
+    for (let i = 0; i < facetKeys.length; i++) {
+        facets[facetKeys[i]] = preparedFacets[i].finalize();
+    }
+    return facets;
+}
+//# sourceMappingURL=facets.js.map

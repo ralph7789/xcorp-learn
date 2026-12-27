@@ -1,0 +1,87 @@
+import { o as createMdxLoader, r as buildConfig, t as createIntegratedConfigLoader } from "../config-DbbRlDzW.js";
+import { i as createCore, n as _Defaults } from "../env-BGJ8IGDD.js";
+import { r as metaLoaderGlob, t as mdxLoaderGlob } from "../loaders-BY_GqldK.js";
+import { r as toVite } from "../adapter-DXCmGp3J.js";
+import { t as createMetaLoader } from "../meta-s0tOa1tf.js";
+import { t as MacroCollector } from "../eval-CEKDZwOq.js";
+import { t as createRolldownEvaluator } from "../evaluate-D6IVm1PK.js";
+import { i as resolveMacroOptions, n as NodeModulesRegex, r as createMacroMatcher, t as MacroModuleId } from "../options-DrblnqVF.js";
+import fs from "node:fs/promises";
+import path from "node:path";
+// src/rolldown/index.ts
+async function mdx(config = {}, options) {
+	const root = process.cwd();
+	const macroOptions = resolveMacroOptions(options?.macro);
+	const outDir = path.resolve(root, options?.outDir ?? _Defaults.outDir);
+	const core = createCore({
+		configPath: options?.configPath,
+		outDir,
+		plugins: options?.plugins,
+		environment: "rolldown",
+		evaluate: createRolldownEvaluator(outDir)
+	});
+	await core.init({ config: buildConfig(await config) });
+	const plugins = [];
+	if (macroOptions) {
+		core.macro = new MacroCollector({
+			root,
+			isDev: options?.dev ?? false,
+			evaluate: core.evaluate
+		});
+		const matcher = createMacroMatcher(root, macroOptions);
+		plugins.push({
+			name: "fumadocs-mdx:macro",
+			transform: {
+				filter: {
+					id: { exclude: NodeModulesRegex },
+					code: MacroModuleId
+				},
+				async handler(code, id) {
+					const [file] = id.split("?", 2);
+					if (!matcher(file)) return;
+					const { transformMacroModule } = await import("../transform-DHQ1XNX7.js").then((n) => n.i);
+					const result = await transformMacroModule({
+						code,
+						file,
+						root,
+						target: "import"
+					});
+					if (!result) return;
+					for (const dir of result.dirs) this.addWatchFile(dir);
+					return {
+						code: result.code,
+						map: result.map
+					};
+				}
+			}
+		});
+	}
+	const configLoader = createIntegratedConfigLoader(core);
+	const mdxLoader = toVite(createMdxLoader(configLoader));
+	const metaLoader = toVite(createMetaLoader({ json: "json" }));
+	plugins.push({
+		name: "fumadocs-mdx",
+		load: {
+			filter: { id: [metaLoaderGlob, mdxLoaderGlob] },
+			async handler(id) {
+				const idx = id.lastIndexOf("?");
+				if (idx === -1) return null;
+				return fs.readFile(id.slice(0, idx), "utf-8");
+			}
+		}
+	}, {
+		name: "fumadocs-mdx:mdx",
+		transform: {
+			filter: { id: mdxLoaderGlob },
+			handler: mdxLoader.transform
+		}
+	}, {
+		name: "fumadocs-mdx:meta",
+		transform: {
+			filter: { id: metaLoaderGlob },
+			handler: metaLoader.transform
+		}
+	});
+	return plugins;
+}
+export { mdx as default };

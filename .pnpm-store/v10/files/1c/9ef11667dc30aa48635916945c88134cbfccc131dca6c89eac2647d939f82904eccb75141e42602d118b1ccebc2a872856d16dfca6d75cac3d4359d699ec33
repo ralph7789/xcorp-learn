@@ -1,0 +1,12 @@
+"use client";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/haptics.js
+const HAPTIC_PATTERNS = { 
+/** A rubber-banded gesture (e.g. over-zoom) releasing and snapping back. */
+snap: 10 };
+function triggerHaptic(pattern = "snap") {
+	if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return;
+	try {
+		navigator.vibrate(HAPTIC_PATTERNS[pattern]);
+	} catch {}
+}
+export { HAPTIC_PATTERNS, triggerHaptic };

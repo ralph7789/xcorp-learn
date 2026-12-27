@@ -1,0 +1,203 @@
+"use client";
+import { jsx, jsxs } from "react/jsx-runtime";
+import * as React from "react";
+import { LightboxZoomDataAttributes } from "./lightbox-data-attributes.js";
+import { useOptionalLightboxItemContext } from "./lightbox-item.js";
+import { ignoreStateAttribute } from "./lightbox-state-attributes.js";
+import { ZoomContext } from "./lightbox-zoom-context.js";
+import { getZoomRuntimeSync, loadZoomRuntime } from "./lightbox-zoom-loader.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-zoom.js
+const stateAttributesMapping = {
+	zoom: (value) => typeof value === "number" && value > 1 ? { "data-zoom": "" } : null,
+	dragging: (value) => value ? { "data-dragging": "" } : null,
+	maxZoom: ignoreStateAttribute,
+	offsetX: ignoreStateAttribute,
+	offsetY: ignoreStateAttribute,
+	canZoomIn: ignoreStateAttribute,
+	canZoomOut: ignoreStateAttribute
+};
+const DEFAULT_MIN_ZOOM = 1;
+const DEFAULT_MAX_ZOOM_FALLBACK = 4;
+const DEFAULT_ZOOM_STEP = 2;
+const DEFAULT_WHEEL_SENSITIVITY = 100;
+const DEFAULT_KEYBOARD_PAN = 50;
+const DEFAULT_DOUBLE_CLICK_DELAY = 300;
+const noop = () => {};
+const noopZoomTo = (_target, _options) => {};
+const noopReset = (_rapid) => {};
+const noopOffsets = (_dx, _dy) => {};
+function createZoomEngineStore() {
+	let snapshot = null;
+	const listeners = /* @__PURE__ */ new Set();
+	return {
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		getSnapshot: () => snapshot,
+		publish(next) {
+			snapshot = next;
+			for (const listener of listeners) listener();
+		}
+	};
+}
+const LightboxZoom = React.forwardRef(function LightboxZoom2(props, forwardedRef) {
+	const { children, render, minZoom = DEFAULT_MIN_ZOOM, maxZoom: maxZoomProp, zoomStep = DEFAULT_ZOOM_STEP, scrollToZoom = false, wheelSensitivity = DEFAULT_WHEEL_SENSITIVITY, keyboardPanDistance = DEFAULT_KEYBOARD_PAN, doubleClickDelay = DEFAULT_DOUBLE_CLICK_DELAY, onZoomChange, ...elementProps } = props;
+	const containerRef = React.useRef(null);
+	const wrapperRef = React.useRef(null);
+	const storeRef = React.useRef(null);
+	storeRef.current ?? (storeRef.current = createZoomEngineStore());
+	const store = storeRef.current;
+	const engine = React.useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+	const cached = getZoomRuntimeSync();
+	const [Engine, setEngine] = React.useState(() => cached?.ZoomEngine ?? null);
+	React.useEffect(() => {
+		if (Engine) return;
+		let cancelled = false;
+		loadZoomRuntime().then((runtime) => {
+			if (!cancelled) setEngine(() => runtime.ZoomEngine);
+		}, (error) => {
+			if (process.env.NODE_ENV !== "production") console.warn("Lightbox.Zoom: the zoom runtime failed to load.", error);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [Engine]);
+	const itemContext = useOptionalLightboxItemContext();
+	const isActiveSlide = itemContext ? itemContext.active : true;
+	const pose = engine?.pose;
+	const controls = engine?.controls;
+	const zoom = pose?.zoom ?? minZoom;
+	const offsetX = pose?.offsetX ?? 0;
+	const offsetY = pose?.offsetY ?? 0;
+	const dragging = pose?.dragging ?? false;
+	const animating = pose?.animating ?? false;
+	const maxZoom = pose?.maxZoom ?? maxZoomProp ?? DEFAULT_MAX_ZOOM_FALLBACK;
+	const canZoomIn = zoom < maxZoom;
+	const canZoomOut = zoom > minZoom;
+	const state = React.useMemo(() => ({
+		zoom,
+		maxZoom,
+		offsetX,
+		offsetY,
+		canZoomIn,
+		canZoomOut,
+		dragging
+	}), [
+		zoom,
+		maxZoom,
+		offsetX,
+		offsetY,
+		canZoomIn,
+		canZoomOut,
+		dragging
+	]);
+	React.useImperativeHandle(forwardedRef, () => ({
+		get zoom() {
+			return controls?.getPose().zoom ?? minZoom;
+		},
+		maxZoom,
+		get offsetX() {
+			return controls?.getPose().offsetX ?? 0;
+		},
+		get offsetY() {
+			return controls?.getPose().offsetY ?? 0;
+		},
+		zoomIn: controls?.zoomIn ?? noop,
+		zoomOut: controls?.zoomOut ?? noop,
+		zoomTo: controls?.zoomTo ?? noopZoomTo,
+		reset: controls?.reset ?? noopReset
+	}), [
+		controls,
+		maxZoom,
+		minZoom
+	]);
+	const contextValue = React.useMemo(() => ({
+		zoom,
+		maxZoom,
+		offsetX,
+		offsetY,
+		canZoomIn,
+		canZoomOut,
+		zoomIn: controls?.zoomIn ?? noop,
+		zoomOut: controls?.zoomOut ?? noop,
+		zoomTo: controls?.zoomTo ?? noopZoomTo,
+		reset: controls?.reset ?? noopReset,
+		changeOffsets: controls?.changeOffsets ?? noopOffsets
+	}), [
+		zoom,
+		maxZoom,
+		offsetX,
+		offsetY,
+		canZoomIn,
+		canZoomOut,
+		controls
+	]);
+	const engineOptions = React.useMemo(() => ({
+		minZoom,
+		maxZoom: maxZoomProp,
+		zoomStep,
+		scrollToZoom,
+		wheelSensitivity,
+		keyboardPanDistance,
+		doubleClickDelay,
+		onZoomChange
+	}), [
+		minZoom,
+		maxZoomProp,
+		zoomStep,
+		scrollToZoom,
+		wheelSensitivity,
+		keyboardPanDistance,
+		doubleClickDelay,
+		onZoomChange
+	]);
+	const resolvedChildren = typeof children === "function" ? children(state) : children;
+	const wrapper = /* @__PURE__ */ jsx("div", {
+		ref: wrapperRef,
+		style: {
+			width: "100%",
+			height: "100%",
+			display: "flex",
+			alignItems: "center",
+			justifyContent: "center",
+			transformOrigin: "center center",
+			willChange: isActiveSlide || zoom > 1 || animating ? "transform" : void 0
+		},
+		children: resolvedChildren
+	});
+	const element = useRender({
+		render,
+		ref: containerRef,
+		state,
+		stateAttributesMapping,
+		props: mergeProps({
+			[LightboxZoomDataAttributes.host]: "",
+			style: {
+				position: "relative",
+				width: "100%",
+				height: "100%",
+				containerType: "size",
+				touchAction: zoom > minZoom ? "none" : "pan-x pan-y",
+				cursor: dragging ? "grabbing" : zoom > 1 ? "grab" : void 0,
+				userSelect: "none"
+			}
+		}, elementProps, { children: wrapper }),
+		defaultTagName: "div"
+	});
+	return /* @__PURE__ */ jsxs(ZoomContext.Provider, {
+		value: contextValue,
+		children: [element, Engine ? /* @__PURE__ */ jsx(Engine, {
+			options: engineOptions,
+			containerRef,
+			wrapperRef,
+			store
+		}) : null]
+	});
+});
+LightboxZoom.displayName = "LightboxZoom";
+export { LightboxZoom };

@@ -1,0 +1,46 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/render/merge-props.js
+/*!
+* Adapted from Base UI (@base-ui/react), MIT licensed.
+* Copyright (c) 2019 Material-UI SAS — see THIRD-PARTY-NOTICES.md.
+*/
+function mergeProps(...propSets) {
+	const merged = { ...propSets[0] };
+	for (let i = 1; i < propSets.length; i += 1) {
+		const next = propSets[i];
+		if (!next) continue;
+		for (const key in next) {
+			const value = next[key];
+			if (key === "style") merged.style = mergeStyles(merged.style, value);
+			else if (key === "className") merged.className = mergeClassNames(merged.className, value);
+			else if (isEventHandlerProp(key, value)) merged[key] = chainEventHandlers(merged[key], value);
+			else merged[key] = value;
+		}
+	}
+	return merged;
+}
+function isEventHandlerProp(key, value) {
+	return key.charCodeAt(0) === 111 && key.charCodeAt(1) === 110 && key.charCodeAt(2) >= 65 && key.charCodeAt(2) <= 90 && (typeof value === "function" || typeof value === "undefined");
+}
+function chainEventHandlers(ours, theirs) {
+	if (!theirs) return ours;
+	if (!ours) return theirs;
+	return (...args) => {
+		const result = theirs(...args);
+		ours(...args);
+		return result;
+	};
+}
+function mergeClassNames(ours, theirs) {
+	if (!theirs) return ours;
+	if (!ours) return theirs;
+	return `${theirs} ${ours}`;
+}
+function mergeStyles(ours, theirs) {
+	if (!ours) return theirs;
+	if (!theirs) return ours;
+	return {
+		...ours,
+		...theirs
+	};
+}
+export { mergeClassNames, mergeProps, mergeStyles };

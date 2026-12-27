@@ -1,0 +1,6 @@
+import * as module from "node:module";
+// src/node/index.ts
+function register(options = {}) {
+	module.register("./_loader.js", import.meta.url, { data: options });
+}
+export { register };

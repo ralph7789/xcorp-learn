@@ -1,0 +1,27 @@
+function hasNegation(filters) {
+	if (!filters || typeof filters !== "object") {
+		return false;
+	}
+	if (filters.not) {
+		return true;
+	}
+	return [filters.and, filters.or].some((clauses) => Array.isArray(clauses) && clauses.some(hasNegation));
+}
+export function getWhereFiltersIDs(zbsearch, where, language) {
+	const ids = zbsearch.index.searchByWhereClause(zbsearch.data.index, zbsearch.tokenizer, where, language);
+	const { documentsStore, internalDocumentIDStore } = zbsearch;
+	const { docs } = zbsearch.data;
+	// `not` starts from every internal ID, including the ones of removed documents
+	if (!hasNegation(where) || documentsStore.count(docs) === internalDocumentIDStore.internalIdToId.length) {
+		return ids;
+	}
+	const liveIds = new Set();
+	for (const id of ids) {
+		if (documentsStore.get(docs, id) !== undefined) {
+			liveIds.add(id);
+		}
+	}
+	return liveIds;
+}
+
+//# sourceMappingURL=where-filters.js.map

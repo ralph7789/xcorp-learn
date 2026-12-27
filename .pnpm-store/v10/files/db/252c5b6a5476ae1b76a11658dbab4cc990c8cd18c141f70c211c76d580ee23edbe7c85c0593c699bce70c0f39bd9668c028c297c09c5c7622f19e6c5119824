@@ -1,0 +1,127 @@
+import Search from "flexsearch";
+import { t as createEndpoint } from "../endpoint-H7rb4eeq.js";
+import { n as buildIndexDefault, r as createBreadcrumbs } from "../build-index-Pf_tq9tY.js";
+import { t as buildDocuments } from "../build-doc-DuN5O6YG.js";
+import { n as search, r as toSearchIndex, t as createDocument } from "../utils-BQW8csGG.js";
+// src/search/flexsearch.ts
+function server(options) {
+	function initIndex(indexes) {
+		const document = createDocument(options.document);
+		const docs = buildDocuments(indexes);
+		for (let key = 0; key < docs.length; key++) document.add(key, docs[key]);
+		return toSearchIndex(document);
+	}
+	const indexPromise = typeof options.indexes === "function" ? Promise.resolve(options.indexes()).then(initIndex) : initIndex(options.indexes);
+	return {
+		async export() {
+			const index = await indexPromise;
+			const raw = {};
+			index.document.export((key, data) => {
+				raw[key] = data;
+			});
+			return {
+				type: "default",
+				raw
+			};
+		},
+		async search(query, searchOptions) {
+			return search(await indexPromise, query, searchOptions?.tag, searchOptions?.limit);
+		}
+	};
+}
+/** a server for each locale, built on its first use */
+function localeServers(i18n, getIndexes, { localeMap, document }) {
+	const servers = /* @__PURE__ */ new Map();
+	function get(locale) {
+		let localeServer = servers.get(locale);
+		if (!localeServer) {
+			const override = localeMap?.[locale];
+			localeServer = server({
+				indexes: () => getIndexes(locale),
+				document: override === "cjk" ? {
+					...document,
+					encoder: Search.Charset.CJK
+				} : {
+					...document,
+					...override
+				}
+			});
+			servers.set(locale, localeServer);
+		}
+		return localeServer;
+	}
+	return {
+		async export() {
+			const entries = i18n.languages.map(async (locale) => {
+				return [locale, (await get(locale).export()).raw];
+			});
+			return {
+				type: "i18n",
+				raw: Object.fromEntries(await Promise.all(entries))
+			};
+		},
+		async search(query, searchOptions) {
+			const locale = searchOptions?.locale ?? i18n.defaultLanguage;
+			if (!i18n.languages.includes(locale)) return [];
+			return get(locale).search(query, searchOptions);
+		}
+	};
+}
+function serverI18n({ i18n, indexes, ...options }) {
+	const indexMap = Promise.resolve(typeof indexes === "function" ? indexes() : indexes).then((list) => {
+		const map = /* @__PURE__ */ new Map();
+		for (const index of list) {
+			const items = map.get(index.locale);
+			if (items) items.push(index);
+			else map.set(index.locale, [index]);
+		}
+		return map;
+	});
+	return localeServers(i18n, async (locale) => (await indexMap).get(locale) ?? [], options);
+}
+function flexsearch(options) {
+	return createEndpoint(server(options));
+}
+function flexsearchI18n(options) {
+	return createEndpoint(serverI18n(options));
+}
+/**
+* create server from loader, if passed as function, the server will re-index all records once a different instance of loader is returned.
+*/
+function flexsearchFromSource(loader, options = {}) {
+	const cache = /* @__PURE__ */ new WeakMap();
+	const { buildIndex = buildIndexDefault, ...rest } = options;
+	function initServer(loader) {
+		const getBreadcrumbs = createBreadcrumbs(loader);
+		const getIndexes = (locale) => Promise.all(loader.getPages(locale).map(async (page) => {
+			const index = await buildIndex(page);
+			return {
+				...index,
+				breadcrumbs: index.breadcrumbs ?? getBreadcrumbs(page)
+			};
+		}));
+		if (loader._i18n) return localeServers(loader._i18n, getIndexes, rest);
+		return server({
+			indexes: () => getIndexes(),
+			...rest
+		});
+	}
+	async function getCurrentServer() {
+		const l = typeof loader === "function" ? await loader() : loader;
+		let server = cache.get(l);
+		if (!server) {
+			server = initServer(l);
+			cache.set(l, server);
+		}
+		return server;
+	}
+	return createEndpoint({
+		async export() {
+			return (await getCurrentServer()).export();
+		},
+		async search(query, options) {
+			return (await getCurrentServer()).search(query, options);
+		}
+	});
+}
+export { flexsearch, flexsearchFromSource, flexsearchI18n };

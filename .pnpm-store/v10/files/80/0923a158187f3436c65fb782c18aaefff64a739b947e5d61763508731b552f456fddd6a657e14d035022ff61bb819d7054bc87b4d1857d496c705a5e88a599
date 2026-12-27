@@ -1,0 +1,166 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.FlatTree = void 0;
+class FlatTree {
+    numberToDocumentId;
+    constructor() {
+        this.numberToDocumentId = new Map();
+    }
+    insert(key, value) {
+        if (this.numberToDocumentId.has(key)) {
+            this.numberToDocumentId.get(key).add(value);
+        }
+        else {
+            this.numberToDocumentId.set(key, new Set([value]));
+        }
+    }
+    find(key) {
+        const idSet = this.numberToDocumentId.get(key);
+        return idSet ? Array.from(idSet) : null;
+    }
+    remove(key) {
+        this.numberToDocumentId.delete(key);
+    }
+    removeDocument(id, key) {
+        const idSet = this.numberToDocumentId.get(key);
+        if (idSet) {
+            idSet.delete(id);
+            if (idSet.size === 0) {
+                this.numberToDocumentId.delete(key);
+            }
+        }
+    }
+    contains(key) {
+        return this.numberToDocumentId.has(key);
+    }
+    getSize() {
+        let size = 0;
+        for (const idSet of this.numberToDocumentId.values()) {
+            size += idSet.size;
+        }
+        return size;
+    }
+    filter(operation) {
+        return Array.from(this.filterSet(operation));
+    }
+    filterArr(operation) {
+        return Array.from(this.filterArrSet(operation));
+    }
+    // Same as `filter`, but returns a Set. The returned Set may be owned by the tree (`eq`), so it must not be mutated.
+    filterSet(operation) {
+        const operationKeys = Object.keys(operation);
+        if (operationKeys.length !== 1) {
+            throw new Error('Invalid operation');
+        }
+        const operationType = operationKeys[0];
+        switch (operationType) {
+            case 'eq': {
+                const value = operation[operationType];
+                return this.numberToDocumentId.get(value) ?? new Set();
+            }
+            case 'in': {
+                const values = operation[operationType];
+                const resultSet = new Set();
+                for (const value of values) {
+                    const idSet = this.numberToDocumentId.get(value);
+                    if (idSet) {
+                        for (const id of idSet) {
+                            resultSet.add(id);
+                        }
+                    }
+                }
+                return resultSet;
+            }
+            case 'nin': {
+                const excludeValues = new Set(operation[operationType]);
+                const resultSet = new Set();
+                for (const [key, idSet] of this.numberToDocumentId) {
+                    if (!excludeValues.has(key)) {
+                        for (const id of idSet) {
+                            resultSet.add(id);
+                        }
+                    }
+                }
+                return resultSet;
+            }
+            default:
+                throw new Error('Invalid operation');
+        }
+    }
+    // Same as `filterArr`, but returns a Set. The returned Set may be owned by the tree, so it must not be mutated.
+    filterArrSet(operation) {
+        const operationKeys = Object.keys(operation);
+        if (operationKeys.length !== 1) {
+            throw new Error('Invalid operation');
+        }
+        const operationType = operationKeys[0];
+        switch (operationType) {
+            case 'containsAll': {
+                const values = operation[operationType];
+                const valuesLength = values.length;
+                if (valuesLength === 0)
+                    return new Set();
+                const first = this.numberToDocumentId.get(values[0]);
+                if (!first)
+                    return new Set();
+                if (valuesLength === 1)
+                    return first;
+                const others = [];
+                for (let i = 1; i < valuesLength; i++) {
+                    const idSet = this.numberToDocumentId.get(values[i]);
+                    if (!idSet)
+                        return new Set();
+                    others.push(idSet);
+                }
+                // Keep the iteration order of the first set
+                const intersection = new Set();
+                const othersLength = others.length;
+                for (const id of first) {
+                    let inAll = true;
+                    for (let i = 0; i < othersLength; i++) {
+                        if (!others[i].has(id)) {
+                            inAll = false;
+                            break;
+                        }
+                    }
+                    if (inAll) {
+                        intersection.add(id);
+                    }
+                }
+                return intersection;
+            }
+            case 'containsAny': {
+                const values = operation[operationType];
+                const union = new Set();
+                for (let i = 0; i < values.length; i++) {
+                    const idSet = this.numberToDocumentId.get(values[i]);
+                    if (idSet) {
+                        for (const id of idSet) {
+                            union.add(id);
+                        }
+                    }
+                }
+                return union;
+            }
+            default:
+                throw new Error('Invalid operation');
+        }
+    }
+    static fromJSON(json) {
+        if (!json.numberToDocumentId) {
+            throw new Error('Invalid Flat Tree JSON');
+        }
+        const tree = new FlatTree();
+        for (const [key, ids] of json.numberToDocumentId) {
+            tree.numberToDocumentId.set(key, new Set(ids));
+        }
+        return tree;
+    }
+    toJSON() {
+        return {
+            numberToDocumentId: Array.from(this.numberToDocumentId.entries()).map(([key, idSet]) => [key, Array.from(idSet)])
+        };
+    }
+}
+exports.FlatTree = FlatTree;
+//# sourceMappingURL=flat.js.map

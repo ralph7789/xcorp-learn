@@ -1,0 +1,46 @@
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/vt-name-isolation.js
+function isForeignNameValue(value) {
+	const v = value.trim();
+	return v !== "" && v.toLowerCase() !== "none";
+}
+function ruleDeclaresName(rule) {
+	const style = rule.style;
+	if (style && isForeignNameValue(style.getPropertyValue("view-transition-name"))) return true;
+	const child = rule.styleSheet;
+	if (child && sheetDeclaresName(child)) return true;
+	const rules = rule.cssRules;
+	if (rules) {
+		for (const nested of Array.from(rules)) if (ruleDeclaresName(nested)) return true;
+	}
+	return false;
+}
+function sheetDeclaresName(sheet) {
+	let rules;
+	try {
+		rules = sheet.cssRules;
+	} catch {
+		return false;
+	}
+	for (const rule of Array.from(rules)) if (ruleDeclaresName(rule)) return true;
+	return false;
+}
+function sheetsDeclareViewTransitionName(sheets) {
+	for (const sheet of sheets) if (sheetDeclaresName(sheet)) return true;
+	return false;
+}
+let cache = null;
+function sheetListKey(doc) {
+	return `${doc.styleSheets.length}/${doc.adoptedStyleSheets?.length ?? 0}`;
+}
+function pageNeedsNameIsolation(doc = document) {
+	if (doc.querySelector("[style*=\"view-transition-name\"]")) return true;
+	const key = sheetListKey(doc);
+	if (cache && cache.key === key) return cache.result;
+	const result = sheetsDeclareViewTransitionName(Array.from(doc.styleSheets)) || sheetsDeclareViewTransitionName(doc.adoptedStyleSheets ?? []);
+	cache = {
+		key,
+		result
+	};
+	return result;
+}
+export { pageNeedsNameIsolation, sheetsDeclareViewTransitionName };

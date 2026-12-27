@@ -1,0 +1,11 @@
+import type { IndexesConfig, VectorBinarySnapshot, VectorIndexConfig, VectorIndexFactory } from '../types.js';
+export declare function createFlatVectorIndexFactory(): VectorIndexFactory;
+export declare const defaultFlatVectorIndexFactory: VectorIndexFactory;
+export declare function resolveVectorIndexFactory(property: string, indexes?: IndexesConfig): VectorIndexFactory;
+export declare function resolveVectorIndexConfig(config: VectorIndexConfig): VectorIndexFactory;
+export declare function deserializeVectorIndex(property: string, raw: unknown, indexes?: IndexesConfig): ReturnType<VectorIndexFactory>;
+/**
+ * Restores a vector index from the binary snapshot written by `saveBinary`, through the factory configured for
+ * `property`. The snapshot `meta.kind` must match the factory kind.
+ */
+export declare function deserializeVectorIndexBinary(property: string, snapshot: VectorBinarySnapshot, indexes?: IndexesConfig): ReturnType<VectorIndexFactory>;

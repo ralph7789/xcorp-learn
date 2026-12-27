@@ -1,0 +1,20 @@
+import { useMemo } from "react";
+import { getLayoutTabs } from "../shared/index.js";
+import { LayoutBody, useNotebookLayout } from "./client.js";
+import { jsx } from "react/jsx-runtime";
+// src/layouts/notebook/index.tsx
+function DocsLayout({ tree, children, tabs, ...props }) {
+	const resolvedTabs = useMemo(() => {
+		if (Array.isArray(tabs)) return tabs;
+		if (typeof tabs === "object") return getLayoutTabs(tree, tabs);
+		if (tabs !== false) return getLayoutTabs(tree);
+		return [];
+	}, [tabs, tree]);
+	return /* @__PURE__ */ jsx(LayoutBody, {
+		tree,
+		tabs: resolvedTabs,
+		...props,
+		children
+	});
+}
+export { DocsLayout, useNotebookLayout };

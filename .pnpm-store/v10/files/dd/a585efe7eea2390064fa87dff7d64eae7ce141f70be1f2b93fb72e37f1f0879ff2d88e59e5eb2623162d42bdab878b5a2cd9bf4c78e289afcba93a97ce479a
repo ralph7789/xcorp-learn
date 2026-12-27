@@ -1,0 +1,24 @@
+import { d as walk, s as readHeading } from "../utils-LdbzMUZc.js";
+import { n as stepHook, t as groupSteps } from "../steps-CBeyQiKA.js";
+// src/mdx-plugins/remark-steps.ts
+/**
+* Convert headings in the format of `1. Hello World` into steps.
+*/
+function remarkSteps({ steps = "fd-steps", step = "fd-step" } = {}) {
+	(this.data().headingHooks ??= []).push(stepHook);
+	return (tree, file) => {
+		walk(tree, (parent) => {
+			if (!("children" in parent) || parent.type === "heading") return "skip";
+			const children = groupSteps(parent.children, {
+				steps,
+				step,
+				set(node, key, value) {
+					node[key] = value;
+				},
+				read: (heading) => readHeading(heading, this, file).properties
+			});
+			if (children) parent.children = children;
+		});
+	};
+}
+export { remarkSteps };

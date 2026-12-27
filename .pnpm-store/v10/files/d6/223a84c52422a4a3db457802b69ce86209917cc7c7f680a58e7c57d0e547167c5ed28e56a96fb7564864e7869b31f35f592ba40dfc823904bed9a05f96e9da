@@ -1,0 +1,30 @@
+"use client";
+import * as React from "react";
+import { LightboxCloseDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxContext } from "./lightbox-context.js";
+import { useAccessibleNameWarning } from "./use-accessible-name-warning.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-close.js
+const LightboxClose = React.forwardRef(function LightboxClose2(props, forwardedRef) {
+	const { render, ...elementProps } = props;
+	const { setOpen } = useLightboxContext();
+	const handleClick = React.useCallback((event) => {
+		setOpen(false, { focusVisible: event.detail === 0 });
+	}, [setOpen]);
+	const state = React.useMemo(() => ({}), []);
+	const ref = useAccessibleNameWarning("Lightbox.Close", forwardedRef);
+	return useRender({
+		render,
+		ref,
+		state,
+		props: mergeProps({
+			type: "button",
+			[LightboxCloseDataAttributes.close]: "",
+			onClick: handleClick
+		}, elementProps),
+		defaultTagName: "button"
+	});
+});
+LightboxClose.displayName = "LightboxClose";
+export { LightboxClose };

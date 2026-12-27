@@ -1,0 +1,22 @@
+"use client";
+import { jsx } from "react/jsx-runtime";
+import * as React from "react";
+import { LightboxThumbnailStripDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxThumbnailStripContext } from "./lightbox-thumbnail-strip-context.js";
+import { LightboxThumbnailGroup } from "./lightbox-thumbnail-group.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-thumbnail-strip-track.js
+const LightboxThumbnailStripTrack = React.forwardRef(function LightboxThumbnailStripTrack2(props, forwardedRef) {
+	const { registerTrack } = useLightboxThumbnailStripContext();
+	const setTrackRef = React.useCallback((node) => {
+		registerTrack(node);
+		if (typeof forwardedRef === "function") forwardedRef(node);
+		else if (forwardedRef) forwardedRef.current = node;
+	}, [forwardedRef, registerTrack]);
+	return /* @__PURE__ */ jsx(LightboxThumbnailGroup, {
+		...props,
+		ref: setTrackRef,
+		[LightboxThumbnailStripDataAttributes.track]: ""
+	});
+});
+LightboxThumbnailStripTrack.displayName = "LightboxThumbnailStripTrack";
+export { LightboxThumbnailStripTrack };

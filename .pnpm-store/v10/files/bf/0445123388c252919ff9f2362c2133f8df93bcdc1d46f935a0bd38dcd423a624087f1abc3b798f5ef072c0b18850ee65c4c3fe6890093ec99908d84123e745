@@ -1,0 +1,160 @@
+import path from "node:path";
+import { statSync } from "node:fs";
+// src/core.ts
+/**
+* What a run reported, by absolute path. A file modified after the run started may have been read before the
+* change, so it counts as changed.
+*/
+var Dependencies = class {
+	constructor() {
+		this.started = Date.now();
+		this.times = /* @__PURE__ */ new Map();
+		this.unresolved = [];
+	}
+	addDependency(file) {
+		if (this.times.has(file)) return;
+		const time = mtime(file);
+		this.times.set(file, time < this.started ? time : NaN);
+	}
+	addUnresolved(context, request) {
+		this.unresolved.push({
+			context,
+			request
+		});
+	}
+	changed() {
+		for (const [file, time] of this.times) if (mtime(file) !== time) return true;
+		return false;
+	}
+	addTo(compiler) {
+		for (const file of this.times.keys()) compiler.addDependency(file);
+		for (const { context, request } of this.unresolved) compiler.addUnresolved?.(context, request);
+	}
+	/** what it reports, for another process to report with the stored result of the run */
+	toJSON() {
+		return {
+			files: Array.from(this.times.keys()),
+			unresolved: this.unresolved
+		};
+	}
+};
+function mtime(file) {
+	if (file.includes("\0")) return -1;
+	return statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? -1;
+}
+/**
+* Share a run between its callers, each tells its bundler what the run reported. With `watch`, it runs again once one
+* of the files changed, or after it failed: what fixes a failure may be none of them, like the file of an import that
+* didn't resolve.
+*/
+function cached(watch, run) {
+	let last;
+	return async (compiler) => {
+		if (!last || watch && (last.failed || last.deps.changed())) {
+			const deps = new Dependencies();
+			const start = () => run(deps);
+			last = {
+				deps,
+				result: last ? last.result.then(start, start) : start()
+			};
+		}
+		const current = last;
+		try {
+			return await current.result;
+		} catch (error) {
+			current.failed = true;
+			throw error;
+		} finally {
+			current.deps.addTo(compiler);
+		}
+	};
+}
+const _Defaults = {
+	configPath: "source.config.ts",
+	outDir: ".source"
+};
+async function getPlugins(pluginOptions) {
+	const plugins = [];
+	for await (const option of pluginOptions) {
+		if (!option) continue;
+		if (Array.isArray(option)) plugins.push(...await getPlugins(option));
+		else plugins.push(option);
+	}
+	return plugins;
+}
+function createCore(options) {
+	const root = options.root ? path.resolve(options.root) : process.cwd();
+	const outDir = path.resolve(root, options.outDir ?? _Defaults.outDir);
+	const configPath = path.resolve(root, options.configPath ?? _Defaults.configPath);
+	let config;
+	let plugins;
+	return {
+		/**
+		* Convenient cache store, reset when config changes
+		*/
+		cache: /* @__PURE__ */ new Map(),
+		/**
+		* Collects the collections declared with `fumadocs-mdx/macro`.
+		*
+		* Assigned by the bundler adapter when the macro API is enabled, so that every loader of a
+		* build shares one collector (and hence one evaluation of each macro module).
+		*/
+		macro: void 0,
+		/** absolute path */
+		get outDir() {
+			return outDir;
+		},
+		/** absolute path */
+		get root() {
+			return root;
+		},
+		/** absolute path */
+		get configPath() {
+			return configPath;
+		},
+		get environment() {
+			return options.environment;
+		},
+		async init({ config: newConfig }) {
+			config = await newConfig;
+			this.cache = /* @__PURE__ */ new Map();
+			plugins = await getPlugins([options.plugins, config.plugins]);
+			for (const plugin of plugins) {
+				const out = await plugin.config?.call(this.getPluginContext(), config);
+				if (out) config = out;
+			}
+		},
+		getConfig() {
+			return config;
+		},
+		evaluate(entry, evaluateOptions) {
+			if (!options.evaluate) throw new Error(`the ${options.environment} integration cannot run code like ${entry}`);
+			return options.evaluate(entry, evaluateOptions);
+		},
+		getPlugins() {
+			return plugins;
+		},
+		getPluginContext() {
+			return { core: this };
+		},
+		async transformVFile(options, file) {
+			const ctx = {
+				...this.getPluginContext(),
+				...options
+			};
+			for (const plugin of plugins) if (plugin.doc?.vfile) file = await plugin.doc.vfile.call(ctx, file) ?? file;
+			return file;
+		}
+	};
+}
+// src/utils/env.ts
+/**
+* A copy of `process.env`, to start a process with.
+*
+* Turbopack compiles a file again when a variable its loader read changes. A new process gets every variable, which
+* counts as reading them all, and Next.js changes one on every build: its start time.
+*/
+function copyEnv() {
+	return Object.create(Object.prototype, Object.getOwnPropertyDescriptors(process.env));
+}
+export { createCore as i, _Defaults as n, cached as r, copyEnv as t };

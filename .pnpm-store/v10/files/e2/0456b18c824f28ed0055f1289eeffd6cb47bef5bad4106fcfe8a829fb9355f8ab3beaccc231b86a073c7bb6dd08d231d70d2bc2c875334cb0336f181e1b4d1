@@ -1,0 +1,211 @@
+import { valueToEstree } from "estree-util-value-to-estree";
+import { Parser } from "acorn";
+import acornJsx from "acorn-jsx";
+import { createStringifier, replaceSource } from "./mdx-plugins/stringifier.js";
+import { d as showCondition, i as jsxComponents, n as componentsCode, o as moduleScope, r as createCodeOutput$1, t as and } from "./code-output-Ss5gRFvq.js";
+// ../shared/heading-id.ts
+/** a custom ID at the end of heading text, like `[#id]` */
+const headingIdRegex = /\s*\[#(?<slug>[^]+?)]\s*$/;
+const headings = /* @__PURE__ */ new WeakMap();
+/** apply the hooks to a heading once, whichever plugin reads it first */
+function applyHeadingHooks(heading, hooks = [], editor) {
+	let ctx = headings.get(heading);
+	if (ctx) return ctx;
+	const texts = /* @__PURE__ */ new Map();
+	ctx = {
+		properties: editor.properties,
+		text: (node) => texts.get(node) ?? node.value,
+		setText(node, value) {
+			if (!texts.has(node)) editor.searchSource(node, () => texts.get(node));
+			texts.set(node, value);
+			editor.set(node, value);
+		}
+	};
+	headings.set(heading, ctx);
+	for (const hook of hooks) hook(heading, ctx);
+	editor.done?.();
+	return ctx;
+}
+/** the default runtime of ID code, function bodies read it from `arguments[0]` like the JSX runtime */
+const headingRuntime = "fumadocs-core/mdx-plugins/remark-heading.runtime";
+/**
+* The text of inline content as code, the items of an array of its parts: authored expressions are values, the
+* content of a branch of `<show>` is there when it shows. Like in React, only strings and numbers are text.
+*
+* @param onCode - called when a part is code
+*/
+function textParts(nodes, onCode) {
+	let parts = "";
+	for (const node of nodes) {
+		const branch = showCondition(node);
+		if (node.type === "mdxTextExpression") {
+			onCode();
+			parts += `...[${node.value}\n],`;
+		} else if (branch) {
+			onCode();
+			parts += `...((${branch}) ? [${textParts(node.children, onCode)}] : []),`;
+		} else if (node.children) parts += textParts(node.children, onCode);
+		else if (typeof node.value === "string") parts += `${JSON.stringify(node.value)},`;
+	}
+	return parts;
+}
+/**
+* IDs slugged when rendering, from the first heading that has an authored expression, or is in or around a branch of
+* `<show>`. The headings are slugged in document order, so only the ones that show count for duplicates.
+*
+* @param runtime - the module that the code imports `createHeadingIds()` from
+*/
+function headingIdCode(runtime = headingRuntime) {
+	const entries = [];
+	let dynamic = false;
+	const onCode = () => {
+		dynamic = true;
+	};
+	return {
+		/**
+		* The code of the ID of the next heading in document order, when it renders from code.
+		*
+		* @param when - the conditions of the branches around the heading
+		*/
+		next(nodes, when) {
+			const test = and(when);
+			if (test) dynamic = true;
+			const id = `_slug([${textParts(nodes, onCode)}])`;
+			entries.push(test ? `${test} ? ${id} : ""` : id);
+			if (dynamic) return `_headingIds(props)[${entries.length - 1}]`;
+		},
+		/**
+		* The ESM code that the IDs from code read. It declares the components of authored code, see
+		* {@link componentsCode}: only strings and numbers are text, so the components don't have to be there.
+		*
+		* @param parse - parse a JSX expression
+		*/
+		esm(parse, scope) {
+			if (!dynamic) return;
+			const list = `[${entries.join(", ")}]`;
+			const declaration = componentsCode(jsxComponents(parse(list)), scope, "props.components ?? {}");
+			return `import { createHeadingIds as _createHeadingIds } from ${JSON.stringify(runtime)};\nexport const _headingIds = _createHeadingIds((props, _slug) => {\n${declaration}\nreturn ${list};\n});`;
+		}
+	};
+}
+/**
+* Write the ID of a heading in stringified Markdown, the one that `remarkHeading` gave it unless it has a custom ID.
+*
+* @param ids - the IDs from code, `false` removes custom IDs
+*/
+function stringifyHeadingId({ s, expression }, node, ids) {
+	const start = s.range(node)?.start;
+	const last = node.children[node.children.length - 1];
+	const end = last && s.range(last)?.end;
+	if (start === void 0 || end === void 0) return;
+	const marker = headingIdRegex.exec(s.source.slice(start, end));
+	const id = node.data?.hProperties?.id;
+	if (ids === false) {
+		if (marker) s.edit(start + marker.index, end, "", node);
+	} else if (id != null && !marker) {
+		const code = ids?.[id];
+		s.edit(end, end, ` [#${code ? expression(code, id) : id}]`, node);
+	}
+}
+// src/mdx-plugins/utils.ts
+function isJsxElement(node) {
+	return node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement";
+}
+/**
+* Visit a tree in document order, returning `skip` skips the children of a node. Unlike `unist-util-visit`, it doesn't
+* look up the index of each node in its parent, which is quadratic on wide trees.
+*/
+function walk(node, visitor, index, parent) {
+	if (visitor(node, index, parent) === "skip" || !node.children) return;
+	for (let i = 0; i < node.children.length; i++) walk(node.children[i], visitor, i, node);
+}
+function flattenNode(node) {
+	if ("children" in node) return node.children.map(flattenNode).join("");
+	if ("value" in node && typeof node.value === "string") return node.value;
+	return "";
+}
+function flattenNodeHast(node) {
+	if ("children" in node) return node.children.map(flattenNodeHast).join("");
+	return "value" in node && typeof node.value === "string" ? node.value : "";
+}
+function toMdxExport(name, value) {
+	return toEsm(`export let ${name} = _fumadocs0;`, [valueToEstree(value)]);
+}
+/** a heading after the `headingHooks` of the processor */
+function readHeading(heading, processor, file) {
+	return applyHeadingHooks(heading, processor.data().headingHooks, {
+		properties: (heading.data ||= {}).hProperties ||= {},
+		set: (node, value) => {
+			node.value = value;
+		},
+		searchSource: (node, text) => replaceSource(file, node, text, "search")
+	});
+}
+const parser = Parser.extend(acornJsx());
+const placeholderRegex = /^_fumadocs(\d+)$/;
+function parse(code) {
+	return parser.parse(code, {
+		ecmaVersion: "latest",
+		sourceType: "module"
+	});
+}
+/** the code of an ESM block, the identifiers `_fumadocs<index>` are the expressions */
+function toEsm(code, expressions = []) {
+	const estree = parse(code);
+	if (expressions.length > 0) fill(estree, expressions);
+	return {
+		type: "mdxjsEsm",
+		value: "",
+		data: { estree }
+	};
+}
+function fill(node, expressions) {
+	const record = node;
+	for (const key in record) {
+		const value = record[key];
+		if (typeof value !== "object" || value === null) continue;
+		const match = value.type === "Identifier" && placeholderRegex.exec(value.name);
+		if (match) record[key] = expressions[Number(match[1])];
+		else fill(value, expressions);
+	}
+}
+/** the value of a JSX attribute from code, a given expression of the code skips the parser */
+function toAttributeValue(code, expression) {
+	return {
+		type: "mdxJsxAttributeValueExpression",
+		value: code,
+		data: { estree: expression ? {
+			type: "Program",
+			sourceType: "module",
+			body: [{
+				type: "ExpressionStatement",
+				expression
+			}]
+		} : parse(code) }
+	};
+}
+/** the shared code output, on the stringifier of mdast: estree expressions of replacements go in by placeholders */
+function createCodeOutput(file, options) {
+	const expressions = [];
+	const out = createCodeOutput$1({
+		...options,
+		stringifier: (expression) => createStringifier(file, options.target, (value, fallback) => expression(`_fumadocs${expressions.push(value) - 1}`, fallback)),
+		parse,
+		literal: (value) => `_fumadocs${expressions.push({
+			type: "Literal",
+			value
+		}) - 1}`
+	});
+	return Object.assign(out, { esm: (code) => toEsm(code, expressions) });
+}
+/** read the names declared by the ESM of a document, wherever its nodes are (like in the content of includes) */
+function esmScope(tree) {
+	return () => {
+		const scope = /* @__PURE__ */ new Set();
+		walk(tree, (node) => {
+			if (node.type === "mdxjsEsm" && node.data?.estree) moduleScope(node.data.estree.body, scope);
+		});
+		return scope;
+	};
+}
+export { isJsxElement as a, toAttributeValue as c, walk as d, headingIdCode as f, flattenNodeHast as i, toEsm as l, stringifyHeadingId as m, esmScope as n, parse as o, headingIdRegex as p, flattenNode as r, readHeading as s, createCodeOutput as t, toMdxExport as u };

@@ -1,0 +1,136 @@
+"use client";
+import { getLayoutTabs, useLinkItems } from "../shared/index.js";
+import { TreeContextProvider } from "../../contexts/tree.js";
+import { createContext, use, useMemo } from "react";
+import { cn } from "../../utils/cn.js";
+import { TabDropdown } from "./slots/tab-dropdown.js";
+import { LinkItem, baseSlots } from "../shared/client.js";
+import { buttonVariants } from "../../components/ui/button.js";
+import Languages from "../../vendor/lucide-react/dist/esm/icons/languages.js";
+import { RemoveScroll } from "react-remove-scroll";
+import { useSearchContext } from "../../contexts/search.js";
+import { Sidebar, SidebarProvider, SidebarTrigger, useSidebar } from "./slots/sidebar.js";
+import { Container } from "./slots/container.js";
+import { Fragment as Fragment$1, jsx, jsxs } from "react/jsx-runtime";
+// src/layouts/flux/index.tsx
+const LayoutContext = createContext(null);
+function useFluxLayout() {
+	const context = use(LayoutContext);
+	if (!context) throw new Error("Please use Flux layout components under <DocsLayout /> (`fumadocs-ui/layouts/flux`).");
+	return context;
+}
+const { useBaseSlots } = baseSlots({ useProps() {
+	return useFluxLayout().props;
+} });
+function DocsLayout(props) {
+	const { tree, nav = {}, sidebar: { enabled: sidebarEnabled = true, defaultOpenLevel, prefetch, ...sidebarProps } = {}, tabs: defaultTabs, children, containerProps, renderNavigationPanel = (props) => /* @__PURE__ */ jsx(NavigationPanel, { ...props }), slots: defaultSlots = {} } = props;
+	const linkItems = useLinkItems(props);
+	const { baseSlots, baseProps } = useBaseSlots(props);
+	const tabs = useMemo(() => {
+		if (Array.isArray(defaultTabs)) return defaultTabs;
+		if (typeof defaultTabs === "object") return getLayoutTabs(tree, defaultTabs);
+		if (defaultTabs !== false) return getLayoutTabs(tree);
+		return [];
+	}, [tree, defaultTabs]);
+	const slots = {
+		...baseSlots,
+		container: defaultSlots.container ?? Container,
+		tabDropdown: defaultSlots.tabDropdown ?? TabDropdown,
+		sidebar: defaultSlots.sidebar ?? {
+			root: Sidebar,
+			provider: SidebarProvider,
+			trigger: SidebarTrigger,
+			useSidebar
+		}
+	};
+	return /* @__PURE__ */ jsx(LayoutContext, {
+		value: {
+			props: baseProps,
+			slots,
+			...linkItems
+		},
+		children: /* @__PURE__ */ jsx(TreeContextProvider, {
+			tree,
+			children: /* @__PURE__ */ jsxs(slots.sidebar.provider, {
+				defaultOpenLevel,
+				prefetch,
+				children: [
+					/* @__PURE__ */ jsx(slots.container, {
+						...containerProps,
+						children
+					}),
+					renderNavigationPanel({
+						head: /* @__PURE__ */ jsxs(Fragment$1, { children: [slots.navTitle && /* @__PURE__ */ jsx(slots.navTitle, { className: "inline-flex items-center gap-2.5 text-sm font-semibold" }), nav.children] }),
+						tabDropdown: slots.tabDropdown && tabs.length > 0 && /* @__PURE__ */ jsx(slots.tabDropdown, {
+							className: "flex-1",
+							tabs
+						}),
+						tool: /* @__PURE__ */ jsxs(Fragment$1, { children: [
+							slots.languageSelect && /* @__PURE__ */ jsx(slots.languageSelect.root, { children: /* @__PURE__ */ jsx(Languages, { className: "size-4.5" }) }),
+							slots.searchTrigger && /* @__PURE__ */ jsx(slots.searchTrigger.sm, {
+								hideIfDisabled: true,
+								className: "rounded-lg"
+							}),
+							slots.sidebar && /* @__PURE__ */ jsx(slots.sidebar.trigger, { className: cn(buttonVariants({
+								variant: "ghost",
+								size: "icon-sm",
+								className: "overflow-hidden"
+							})) }),
+							slots.themeSwitch && /* @__PURE__ */ jsx(slots.themeSwitch, { className: "p-1 h-full ms-1 rounded-xl bg-fd-muted *:rounded-lg" })
+						] }),
+						link: linkItems.menuItems.filter((item) => item.type === "icon").map((item, i) => /* @__PURE__ */ jsx(LinkItem, {
+							item,
+							className: cn(buttonVariants({
+								size: "icon-sm",
+								variant: "ghost"
+							})),
+							"aria-label": item.label,
+							children: item.icon
+						}, i))
+					}),
+					sidebarEnabled && /* @__PURE__ */ jsx(slots.sidebar.root, { ...sidebarProps })
+				]
+			})
+		})
+	});
+}
+function NavigationPanel({ head, tabDropdown, tool, link, children = (v) => v, ...props }) {
+	const { open } = useSearchContext();
+	return /* @__PURE__ */ jsx("div", {
+		...props,
+		className: cn("fixed left-0 right-(--removed-body-scroll-bar-size,0px) bottom-0 mx-auto z-40 bg-fd-popover text-fd-popover-foreground border-t shadow-lg transition-[translate,scale,opacity] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1),cubic-bezier(0.34,1.56,0.64,1),cubic-bezier(0.25,0.1,0.35,1)] motion-reduce:transition-none sm:bottom-6 sm:rounded-2xl sm:border sm:max-w-[380px]", open && "translate-y-5 scale-90 opacity-80", props.className),
+		children: children(/* @__PURE__ */ jsxs(Fragment$1, { children: [/* @__PURE__ */ jsxs("div", {
+			className: "flex flex-row items-center ps-2.5 p-1 gap-2 min-h-11",
+			children: [head, /* @__PURE__ */ jsx("div", {
+				id: "flux-layout-slot",
+				className: "flex-1"
+			})]
+		}), /* @__PURE__ */ jsxs("div", {
+			className: "flex flex-row gap-1.5 overflow-x-auto overflow-y-hidden p-2 sm:p-1",
+			children: [
+				/* @__PURE__ */ jsx("div", {
+					className: "flex flex-row items-center gap-2 min-w-0 flex-1",
+					children: tabDropdown
+				}),
+				/* @__PURE__ */ jsx("div", {
+					className: "flex flex-row items-center text-fd-muted-foreground border-x px-0.5 empty:hidden",
+					children: link
+				}),
+				/* @__PURE__ */ jsx("div", {
+					className: "flex flex-row items-center text-fd-muted-foreground empty:hidden",
+					children: tool
+				})
+			]
+		})] }))
+	});
+}
+function NavigationPanelOverlay({ enabled = false, className, ...props }) {
+	return /* @__PURE__ */ jsx(RemoveScroll, {
+		enabled,
+		children: /* @__PURE__ */ jsx("div", {
+			className: cn("fixed inset-0 z-30 pr-(--removed-body-scroll-bar-size,0) backdrop-blur-md bg-fd-background/60 transition-opacity duration-300 ease-[ease]", !enabled && "pointer-events-none opacity-0", className),
+			...props
+		})
+	});
+}
+export { DocsLayout, NavigationPanel, NavigationPanelOverlay, useFluxLayout };

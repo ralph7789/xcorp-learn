@@ -1,0 +1,39 @@
+"use client";
+import * as React from "react";
+import { LightboxZoomInDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxContext } from "./lightbox-context.js";
+import { useOptionalActiveZoom, useOptionalZoomContext } from "./lightbox-zoom-context.js";
+import { useAccessibleNameWarning } from "./use-accessible-name-warning.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-zoom-in.js
+const stateAttributesMapping = { disabled: (value) => value ? { "data-disabled": "" } : null };
+const LightboxZoomIn = React.forwardRef(function LightboxZoomIn2(props, forwardedRef) {
+	const { render, ...elementProps } = props;
+	const localCtx = useOptionalZoomContext();
+	const activeCtx = useOptionalActiveZoom();
+	const ctx = localCtx ?? activeCtx;
+	const disabled = ctx ? !ctx.canZoomIn : true;
+	const { navigationLockedRef } = useLightboxContext();
+	const handleClick = React.useCallback(() => {
+		if (navigationLockedRef.current) return;
+		ctx?.zoomIn();
+	}, [ctx, navigationLockedRef]);
+	const state = React.useMemo(() => ({ disabled }), [disabled]);
+	const ref = useAccessibleNameWarning("Lightbox.ZoomIn", forwardedRef);
+	return useRender({
+		render,
+		ref,
+		state,
+		stateAttributesMapping,
+		props: mergeProps({
+			type: "button",
+			[LightboxZoomInDataAttributes.zoomIn]: "",
+			disabled,
+			onClick: handleClick
+		}, elementProps),
+		defaultTagName: "button"
+	});
+});
+LightboxZoomIn.displayName = "LightboxZoomIn";
+export { LightboxZoomIn };

@@ -1,0 +1,18 @@
+/** a heading as hooks read it, the first plugin that reads a heading applies the hooks */
+interface HeadingHookContext<N> {
+  /** the properties of its element */
+  properties: Record<string, unknown>;
+  /** the text of a text node, with the edits of the hooks */
+  text: (node: N) => string;
+  /** edit a text node, search records see the edit and the Markdown keeps the authored text */
+  setText: (node: N, value: string) => void;
+}
+/**
+ * Read the syntax of a plugin in a heading, like `[!toc]`. A plugin registers it in the `headingHooks` of the
+ * processor data (unified) or the document data (Sätteri) before the plugins run, so the order of plugins doesn't
+ * matter. A heading can be read again with its syntax removed: a hook skips the headings it marked.
+ */
+type HeadingHook<N> = (heading: N, ctx: HeadingHookContext<N>) => void;
+/** the code of the IDs from code, by the static ID of their heading: `remarkHeading` shares it in the data of a file */
+type HeadingIds = Record<string, string | undefined>;
+export { HeadingHookContext as n, HeadingIds as r, HeadingHook as t };

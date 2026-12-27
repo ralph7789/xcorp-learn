@@ -1,0 +1,23 @@
+import { a as UseSearchOptions, o as UseSearchReturn } from "../../use-search-CToetKWo.js";
+import { n as SortedResult } from "../../index-Doib_LW9.js";
+export interface FetchOptions {
+  /**
+   * API route for search endpoint, support absolute URLs.
+   *
+   * @defaultValue '/api/search'
+   */
+  api?: string;
+  /**
+   * Filter results with specific tag(s).
+   */
+  tag?: string | string[];
+  /**
+   * Filter by locale
+   */
+  locale?: string;
+  cache?: Map<string, SortedResult[]>;
+}
+/**
+ * Search with the search server, or an API of the same format.
+ */
+export declare function useFetchSearch({ api, locale, tag, ...rest }?: FetchOptions & UseSearchOptions): UseSearchReturn;

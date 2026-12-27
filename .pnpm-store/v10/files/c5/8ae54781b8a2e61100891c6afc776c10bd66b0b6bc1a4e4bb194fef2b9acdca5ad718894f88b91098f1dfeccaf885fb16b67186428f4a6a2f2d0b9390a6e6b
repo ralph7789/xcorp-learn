@@ -1,0 +1,18 @@
+import { a as UseSearchOptions, o as UseSearchReturn } from "../../use-search-CToetKWo.js";
+import { Meilisearch } from "meilisearch";
+export interface MeilisearchOptions {
+  /**
+   * Meilisearch client with a search API key
+   */
+  client: Meilisearch;
+  indexName: string;
+  /**
+   * Filter results with specific tag(s).
+   */
+  tag?: string | string[];
+  /**
+   * Filter results by locale.
+   */
+  locale?: string;
+}
+export declare function useMeilisearch({ client, indexName, locale, tag, ...rest }: MeilisearchOptions & UseSearchOptions): UseSearchReturn;

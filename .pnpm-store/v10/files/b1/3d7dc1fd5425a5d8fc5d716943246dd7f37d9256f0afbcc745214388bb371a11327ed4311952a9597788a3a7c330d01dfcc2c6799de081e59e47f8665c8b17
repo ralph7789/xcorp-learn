@@ -1,0 +1,26 @@
+import { t as RehypeCodeOptions } from "../../rehype-code-rgzYlBDA.js";
+import { t as RemarkImageOptions } from "../../remark-image-Uw30JbTx.js";
+import { t as StructureOptions } from "../../remark-structure-CtRSzwYv.js";
+import { t as RemarkHeadingOptions } from "../../remark-heading-Dx9b7wJP.js";
+import { t as RemarkCodeTabOptions } from "../../remark-code-tab-Bp3EItqr.js";
+import { t as RemarkNpmOptions } from "../../remark-npm-BpxQR_3m.js";
+import { ProcessorOptions } from "@mdx-js/mdx";
+import "../../index-33VLYLMT.js";
+import { t as ResolvePlugins } from "../../util-YfkucgkA.js";
+import { Pluggable } from "unified";
+export type MDXBundlerPresetOptions = Omit<NonNullable<ProcessorOptions>, 'rehypePlugins' | 'remarkPlugins'> & {
+  rehypePlugins?: ResolvePlugins;
+  remarkPlugins?: ResolvePlugins;
+  /** @private for `remark-include` */
+  _include?: Pluggable;
+  remarkStructureOptions?: StructureOptions | false;
+  remarkHeadingOptions?: RemarkHeadingOptions | false;
+  remarkImageOptions?: RemarkImageOptions | false;
+  remarkCodeTabOptions?: RemarkCodeTabOptions | false;
+  remarkNpmOptions?: RemarkNpmOptions | false;
+  rehypeCodeOptions?: RehypeCodeOptions | false;
+};
+/**
+ * apply MDX processor presets
+ */
+export declare function mdxPreset(options?: MDXBundlerPresetOptions): Promise<ProcessorOptions>;

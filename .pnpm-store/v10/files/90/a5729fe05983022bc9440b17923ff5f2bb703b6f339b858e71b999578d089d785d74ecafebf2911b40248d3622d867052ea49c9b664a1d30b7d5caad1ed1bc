@@ -1,0 +1,9 @@
+"use client";
+import "react/jsx-runtime";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-csp.js
+const LightboxCSPContext = React.createContext(void 0);
+function useLightboxStyleNonce() {
+	return React.useContext(LightboxCSPContext);
+}
+export { useLightboxStyleNonce };

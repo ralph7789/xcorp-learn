@@ -1,0 +1,119 @@
+import { toEstree } from "hast-util-to-estree";
+import { l as toEsm, n as esmScope } from "./utils-LdbzMUZc.js";
+import { a as listCode, i as jsxComponents, m as walkBranches, n as componentsCode, u as isStaticOutput } from "./code-output-Ss5gRFvq.js";
+import { r as stepNumberCode } from "./steps-CBeyQiKA.js";
+// ../shared/toc.ts
+const TocMarkerRegex = /\s*\[(!?)toc]/;
+/** a heading hook: `[!toc]` hides a heading from the TOC, `[toc]` shows it only in the TOC */
+function tocHook(heading, ctx) {
+	const last = heading.children?.at(-1);
+	if (last?.type !== "text" || "data-fd-toc" in ctx.properties) return;
+	const text = ctx.text(last);
+	const match = TocMarkerRegex.exec(text);
+	if (!match) return;
+	ctx.properties["data-fd-toc"] = match[1] ? "hidden" : "only";
+	ctx.setText(last, text.replace(TocMarkerRegex, ""));
+}
+// src/mdx-plugins/rehype-toc.ts
+const HeadingTags = /* @__PURE__ */ new Set([
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6"
+]);
+/**
+* Read the step number `remarkSteps` assigns to a heading.
+*/
+function getStep(properties) {
+	const raw = properties["data-fd-step"] ?? properties.dataFdStep;
+	if (typeof raw === "number") return raw;
+	if (typeof raw === "string" && raw.trim() !== "") {
+		const step = Number(raw);
+		if (Number.isFinite(step)) return step;
+	}
+}
+function rehypeToc({ exportToc = true } = {}) {
+	if (exportToc === true) exportToc = {
+		as: "esm",
+		name: "toc"
+	};
+	(this.data().headingHooks ??= []).push(tocHook);
+	return (tree, file) => {
+		/** `hidden` is a step that isn't in the TOC, which counts among the steps */
+		const items = [];
+		walkBranches(tree, (node, when, parent) => {
+			if (node.type !== "element" || !HeadingTags.has(node.tagName)) return;
+			const { id } = node.properties;
+			if (typeof id !== "string" || node.children.length === 0) return "skip";
+			const toc = node.properties["data-fd-toc"] ?? node.properties.dataFdToc;
+			const item = {
+				title: node,
+				depth: Number(node.tagName[1]),
+				url: `#${id}`,
+				_step: getStep(node.properties),
+				when
+			};
+			if (toc === "hidden") {
+				if (item._step !== void 0) items.push({
+					...item,
+					hidden: true
+				});
+				return "skip";
+			}
+			if (toc === "only") {
+				const siblings = parent.children;
+				siblings.splice(siblings.indexOf(node), 1);
+			}
+			items.push(item);
+			return "skip";
+		});
+		if (exportToc === false) return;
+		if (exportToc.as === "esm") {
+			const titles = [];
+			const list = [];
+			const components = /* @__PURE__ */ new Set();
+			const isStatic = isStaticOutput(file.data);
+			const numbers = file.data._show ? stepNumberCode() : void 0;
+			for (const { title, when, url, depth, _step, hidden } of items) {
+				const step = _step === void 0 ? void 0 : numbers?.next(_step, depth) ?? String(_step);
+				if (hidden) {
+					if (numbers) list.push({
+						code: step,
+						when,
+						run: true
+					});
+					continue;
+				}
+				const { children } = toJsx(title);
+				jsxComponents(children, components);
+				const i = titles.push({
+					type: "JSXFragment",
+					openingFragment: { type: "JSXOpeningFragment" },
+					closingFragment: { type: "JSXClosingFragment" },
+					children
+				});
+				const id = file.data._headingIds?.[url.slice(1)];
+				let code = `{depth: ${depth}, url: ${id ? `"#" + ${id}` : JSON.stringify(url)}`;
+				if (step) code += `, _step: ${step}`;
+				list.push({
+					code: `${code}, title: _fumadocs${i - 1}}`,
+					when
+				});
+			}
+			const declaration = componentsCode(components, esmScope(tree), "props.components ?? {}", "((props) => props.children)");
+			tree.children.push(toEsm(`export const ${exportToc.name} = ${listCode(list, isStatic, (numbers?.declaration ?? "") + declaration)};`, titles));
+		} else {
+			file.data.rehypeToc = [];
+			for (const { when: _, hidden, ...item } of items) if (!hidden) file.data.rehypeToc.push(item);
+		}
+	};
+}
+function toJsx(element) {
+	return toEstree(element, {
+		elementAttributeNameCase: "react",
+		stylePropertyNameCase: "dom"
+	}).body[0].expression;
+}
+export { rehypeToc as t };

@@ -1,0 +1,41 @@
+"use client";
+import * as React from "react";
+import { LightboxCounterDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxContext } from "./lightbox-context.js";
+import { ignoreStateAttribute } from "./lightbox-state-attributes.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-counter.js
+const counterStateAttributesMapping = {
+	current: ignoreStateAttribute,
+	total: ignoreStateAttribute
+};
+const LightboxCounter = React.forwardRef(function LightboxCounter2(props, forwardedRef) {
+	const { render, children: renderProp, ...elementProps } = props;
+	const { activeIndex, itemCount } = useLightboxContext();
+	const current = activeIndex + 1;
+	const total = itemCount;
+	const state = React.useMemo(() => ({
+		current,
+		total
+	}), [current, total]);
+	const defaultContent = `${current} / ${total}`;
+	const resolvedChildren = renderProp ? renderProp({
+		current,
+		total
+	}) : defaultContent;
+	return useRender({
+		render,
+		ref: forwardedRef,
+		state,
+		stateAttributesMapping: counterStateAttributesMapping,
+		props: mergeProps({
+			[LightboxCounterDataAttributes.counter]: "",
+			"aria-live": "polite",
+			"aria-atomic": true
+		}, elementProps, { children: resolvedChildren }),
+		defaultTagName: "div"
+	});
+});
+LightboxCounter.displayName = "LightboxCounter";
+export { LightboxCounter };

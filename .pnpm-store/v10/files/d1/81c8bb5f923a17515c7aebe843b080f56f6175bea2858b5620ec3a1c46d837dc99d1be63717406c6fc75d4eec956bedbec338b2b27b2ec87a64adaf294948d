@@ -1,0 +1,1121 @@
+import { t as __exportAll } from "./rolldown-runtime-D3KUYPsf.js";
+import { cache } from "react";
+import { l as visit } from "./utils-CSmmhMIA.js";
+import { t as removeUndefined } from "./remove-undefined-C_sjLeQT.js";
+import { r as normalizeUrl } from "./url-BF81yL4m.js";
+import { t as iconPlugin } from "./icon-Bcx7RVmM.js";
+import { t as isEqualShallow } from "./is-equal-BuZW92e4.js";
+// src/source/path.ts
+var path_exports = /* @__PURE__ */ __exportAll({
+	basename: () => basename,
+	dirname: () => dirname,
+	extname: () => extname,
+	joinPath: () => joinPath,
+	normalize: () => normalize,
+	slash: () => slash,
+	splitPath: () => splitPath
+});
+function basename(path, ext) {
+	const idx = path.lastIndexOf("/");
+	return path.substring(idx === -1 ? 0 : idx + 1, ext ? path.length - ext.length : path.length);
+}
+function extname(path) {
+	for (let i = path.length - 1; i >= 0; i--) {
+		const c = path[i];
+		if (c === ".") return path.substring(i);
+		if (c === "/") return "";
+	}
+	return "";
+}
+function dirname(path) {
+	const idx = path.lastIndexOf("/");
+	if (idx === -1) return "";
+	return path.substring(0, idx);
+}
+/**
+* Split path into segments, trailing/leading slashes are removed
+*/
+function splitPath(path) {
+	return path.split("/").filter((p) => p.length > 0);
+}
+/**
+* Resolve paths, slashes within the path will be ignored
+* @param paths - Paths to join
+* @example
+* ```
+* ['a','b'] // 'a/b'
+* ['/a'] // 'a'
+* ['a', '/b'] // 'a/b'
+* ['a', '../b/c'] // 'b/c'
+* ```
+*/
+function joinPath(...paths) {
+	const out = [];
+	for (const path of paths) for (const seg of path.split("/")) switch (seg) {
+		case "..":
+			out.pop();
+			break;
+		case "":
+		case ".": break;
+		default: out.push(seg);
+	}
+	return out.join("/");
+}
+function slash(path) {
+	if (path.startsWith("\\\\?\\")) return path;
+	return path.replaceAll("\\", "/");
+}
+/**
+* Convert (relative) file path to virtual file path.
+*
+* @param path - Relative path
+* @returns Normalized path, with no trailing/leading slashes
+* @throws Throws error if path starts with `./` or `../`
+*/
+function normalize(path) {
+	const segments = path.split(/\/|\\/).filter((v) => v.length > 0);
+	if (segments[0] === "." || segments[0] === "..") throw new Error("It must not start with './' or '../'");
+	return segments.join("/");
+}
+// src/source/storage/file-system.ts
+/**
+* In memory file system.
+*/
+var FileSystem = class {
+	constructor(inherit) {
+		this.folders = /* @__PURE__ */ new Map();
+		this.files = new Map(inherit?.files);
+		if (inherit) for (const [k, v] of inherit.folders) this.folders.set(k, [...v]);
+		else this.folders.set("", []);
+	}
+	read(path) {
+		return this.files.get(path);
+	}
+	/**
+	* get the direct children of folder (in virtual file path)
+	*/
+	readDir(path) {
+		return this.folders.get(path);
+	}
+	write(path, file) {
+		if (!this.files.has(path)) {
+			const dir = dirname(path);
+			this.makeDir(dir);
+			this.readDir(dir)?.push(path);
+		}
+		this.files.set(path, file);
+	}
+	/**
+	* Delete files at specified path.
+	*
+	* @param path - the target path.
+	* @param [recursive=false] - if set to `true`, it will also delete directories.
+	*/
+	delete(path, recursive = false) {
+		if (this.files.delete(path)) return true;
+		if (recursive) {
+			const folder = this.folders.get(path);
+			if (!folder) return false;
+			this.folders.delete(path);
+			for (const child of folder) this.delete(child);
+			return true;
+		}
+		return false;
+	}
+	getFiles() {
+		return Array.from(this.files.keys());
+	}
+	makeDir(path) {
+		if (this.folders.has(path)) return;
+		const cur = [];
+		let parentPath = "";
+		for (const seg of path.split("/")) {
+			cur.push(seg);
+			const curPath = cur.join("/");
+			if (!this.folders.has(curPath)) {
+				this.folders.set(curPath, []);
+				this.folders.get(parentPath).push(curPath);
+			}
+			parentPath = curPath;
+		}
+	}
+};
+// src/source/source.ts
+/**
+* update a **static** source object in-place.
+*/
+function update(source) {
+	return {
+		files(fn) {
+			source.files = fn(source.files);
+			return this;
+		},
+		page(fn) {
+			for (let i = 0; i < source.files.length; i++) {
+				const file = source.files[i];
+				if (file.type === "page") source.files[i] = fn(file);
+			}
+			return this;
+		},
+		meta(fn) {
+			for (let i = 0; i < source.files.length; i++) {
+				const file = source.files[i];
+				if (file.type === "meta") source.files[i] = fn(file);
+			}
+			return this;
+		},
+		build() {
+			return source;
+		}
+	};
+}
+function isStaticSource(s) {
+	return "files" in s && Array.isArray(s.files);
+}
+function isDynamicSource(s) {
+	return "files" in s && typeof s.files === "function";
+}
+// src/source/static-params.ts
+/** a dynamic segment, like `[framework]` of `[framework]/docs` and `[framework].mdx` */
+const segmentRegex = /(^|\/)\[([^\]/]+)\]/g;
+/** the names of the params in a path, like `framework` in `[framework]/docs` */
+function segmentNames(path) {
+	return Array.from(path.matchAll(segmentRegex), (match) => match[2]);
+}
+/** whether a path has dynamic segments, like `[framework]/deploy.mdx` */
+function isDynamicPath(path) {
+	return path.search(segmentRegex) !== -1;
+}
+/**
+* The params of each page that a page file of a dynamic path makes, like `[framework]/deploy.mdx`. Each `[name]`
+* takes its values from the nearest list that has it: the file's own `staticParams`, then the meta files of its
+* folder, of the parent folder, up to the root. `undefined` when the path isn't dynamic or nothing lists them, the
+* file is then a page at its literal path.
+*
+* In each folder, the meta file of its language comes first, like `meta.cn.json` for `deploy.cn.mdx`, then `meta.$.json`
+* and `meta.json`.
+*
+* @param file - the path of the file, relative to the content directory
+*/
+function getStaticParams(file, { staticParams, readStaticParams }) {
+	if (!file.includes("[")) return;
+	const names = segmentNames(file);
+	if (names.length === 0) return;
+	const slash = file.lastIndexOf("/");
+	const parts = file.slice(slash + 1).split(".");
+	const metaNames = parts.length > 2 ? [
+		`meta.${parts.at(-2)}`,
+		"meta.$",
+		"meta"
+	] : ["meta", "meta.$"];
+	let pending = names;
+	/** the lists it reads are further from the file each time, they come first */
+	let combinations = [{}];
+	const read = (list) => {
+		if (!list) return;
+		const own = pending.filter((name) => list.some((entry) => Object.hasOwn(entry, name)));
+		if (own.length === 0) return;
+		pending = pending.filter((name) => !own.includes(name));
+		const values = /* @__PURE__ */ new Set();
+		const next = [];
+		for (const entry of list) {
+			for (const name of own) if (!Object.hasOwn(entry, name)) throw unlisted(name, file);
+			const params = Object.fromEntries(own.map((name) => [name, entry[name]]));
+			const key = JSON.stringify(params);
+			if (values.has(key)) continue;
+			values.add(key);
+			for (const combination of combinations) next.push({
+				...params,
+				...combination
+			});
+		}
+		combinations = next;
+	};
+	read(staticParams);
+	let folder = file.slice(0, Math.max(slash, 0));
+	while (pending.length > 0) {
+		for (const name of metaNames) read(readStaticParams(folder ? `${folder}/${name}` : name));
+		if (!folder) break;
+		folder = folder.slice(0, Math.max(folder.lastIndexOf("/"), 0));
+	}
+	if (pending.length === names.length) return;
+	if (pending.length > 0) throw unlisted(pending[0], file);
+	return combinations.map((params) => Object.fromEntries(names.map((name) => [name, params[name]])));
+}
+function unlisted(name, file) {
+	return /* @__PURE__ */ new Error(`No value of "[${name}]" is listed for "${file}"`);
+}
+/**
+* The params of each dynamic folder, like `[framework]`: those that the pages under it fill. The meta files of a
+* folder are made at them, a folder of pages at their literal path is at `{}`.
+*
+* @param pages - the paths of pages with their params from {@link getStaticParams}
+*/
+function getFolderParams(pages) {
+	const out = /* @__PURE__ */ new Map();
+	const seen = /* @__PURE__ */ new Set();
+	for (const [file, list] of pages) for (const params of list ?? [{}]) for (let folder = dirname(file); isDynamicPath(folder); folder = dirname(folder)) {
+		const at = list ? Object.fromEntries(segmentNames(folder).map((name) => [name, params[name]])) : {};
+		const key = `${folder}\0${JSON.stringify(at)}`;
+		if (seen.has(key)) break;
+		seen.add(key);
+		const made = out.get(folder);
+		if (made) made.push(at);
+		else out.set(folder, [at]);
+	}
+	return out;
+}
+/** @internal */
+function fillParams(file, params) {
+	return file.replace(segmentRegex, (segment, start, name) => Object.hasOwn(params, name) ? start + params[name] : segment);
+}
+// src/source/storage/content.ts
+const EmptyLang = Symbol();
+/**
+* convert input files into virtual file system.
+*
+* in the storage, locale codes are removed from file paths, hence the same file will have same file paths in every storage.
+*/
+function createContentStorageBuilder(loaderConfig) {
+	const { input, plugins, i18n } = loaderConfig;
+	let parser = (path) => [path];
+	if (i18n && i18n.parser !== "none") {
+		const langSet = new Set(i18n.languages);
+		parser = (path) => {
+			let locale;
+			let rest;
+			if (i18n.parser === "dir") {
+				const slash = path.indexOf("/");
+				if (slash <= 0) return [path];
+				locale = path.slice(0, slash);
+				rest = path.slice(slash + 1);
+			} else {
+				const ext = path.lastIndexOf(".");
+				const dot = path.lastIndexOf(".", ext - 1);
+				if (dot === -1 || dot < path.lastIndexOf("/")) return [path];
+				locale = path.slice(dot + 1, ext);
+				rest = path.slice(0, dot) + path.slice(ext);
+			}
+			if (locale === "$" || langSet.has(locale)) return [rest, locale];
+			return [path];
+		};
+	}
+	const fileMap = /* @__PURE__ */ new Map();
+	let dynamic = false;
+	function scan(type, source) {
+		const pathOf = (file) => normalize(source.baseDir ? `${source.baseDir}/${file.path}` : file.path);
+		const staticParams = /* @__PURE__ */ new Map();
+		const readStaticParams = (path) => staticParams.get(path);
+		for (const inputFile of source.files) {
+			if (inputFile.type !== "meta") continue;
+			const path = pathOf(inputFile);
+			staticParams.set(path.slice(0, path.length - extname(path).length), inputFile.data.staticParams);
+		}
+		const add = (inputFile, file, list) => {
+			const [key, locale = i18n ? i18n.defaultLanguage : EmptyLang] = i18n && inputFile.locale ? [inputFile.path, inputFile.locale] : parser(normalize(inputFile.path));
+			const storageKey = normalize(source.baseDir ? `${source.baseDir}/${key}` : key);
+			if (!list) return pushMapList(fileMap, locale, [storageKey, file]);
+			dynamic = true;
+			for (const params of list) pushMapList(fileMap, locale, [storageKey, {
+				...file,
+				params,
+				data: inputFile.dataAt?.(params) ?? file.data
+			}]);
+		};
+		/** the params of the pages of dynamic paths */
+		const pages = /* @__PURE__ */ new Map();
+		for (const inputFile of source.files) {
+			if (inputFile.type !== "page") continue;
+			const path = pathOf(inputFile);
+			const list = getStaticParams(path, {
+				staticParams: inputFile.data.staticParams,
+				readStaticParams
+			});
+			if (isDynamicPath(path)) pages.set(path, list);
+			add(inputFile, {
+				format: "page",
+				type,
+				path,
+				slugs: inputFile.slugs,
+				data: inputFile.data,
+				absolutePath: inputFile.absolutePath,
+				dataAt: inputFile.dataAt
+			}, list);
+		}
+		const folders = getFolderParams(pages);
+		for (const inputFile of source.files) {
+			if (inputFile.type !== "meta") continue;
+			const path = pathOf(inputFile);
+			add(inputFile, {
+				format: "meta",
+				type,
+				path,
+				absolutePath: inputFile.absolutePath,
+				data: inputFile.data
+			}, isDynamicPath(path) ? folders.get(dirname(path)) ?? [] : void 0);
+		}
+	}
+	if (isStaticSource(input)) scan(void 0, input);
+	else for (const k in input) scan(k, input[k]);
+	if (dynamic) for (const [locale, list] of fileMap) fileMap.set(locale, route(list));
+	function makeStorage(locale, inherit) {
+		const storage = new FileSystem(inherit);
+		for (const lang of ["$", locale]) for (const [storageKey, file] of fileMap.get(lang) ?? []) storage.write(storageKey, file);
+		const context = { storage };
+		for (const plugin of plugins) plugin.transformStorage?.(context);
+		return storage;
+	}
+	return {
+		i18n() {
+			const storages = {};
+			if (!i18n) return storages;
+			const fallbackLang = i18n.fallbackLanguage !== null ? i18n.fallbackLanguage ?? i18n.defaultLanguage : null;
+			function scan(lang) {
+				if (storages[lang]) return storages[lang];
+				return storages[lang] = makeStorage(lang, fallbackLang && fallbackLang !== lang ? scan(fallbackLang) : void 0);
+			}
+			for (const lang of i18n.languages) scan(lang);
+			return storages;
+		},
+		single() {
+			return makeStorage(EmptyLang);
+		}
+	};
+}
+function pushMapList(map, k, v) {
+	let list = map.get(k);
+	if (!list) {
+		list = [];
+		map.set(k, list);
+	}
+	list.push(v);
+}
+/** Route the files of dynamic paths to the paths their params fill. Files at a static path win. */
+function route(list) {
+	const out = /* @__PURE__ */ new Map();
+	for (const [path, file] of list) if (!isDynamicPath(path)) out.set(path, file);
+	/** the path of a page or meta file -> its dynamic file */
+	const made = /* @__PURE__ */ new Map();
+	for (const [path, file] of list) {
+		if (!isDynamicPath(path)) continue;
+		const target = file.params ? fillParams(path, file.params) : path;
+		const other = made.get(target);
+		if (other) throw new Error(`"${other}" and "${path}" both go to "${target}"`);
+		if (out.has(target)) continue;
+		made.set(target, path);
+		out.set(target, file);
+	}
+	return [...out];
+}
+// src/source/page-tree/builder.ts
+const group = /^\((?<name>.+)\)$/;
+const link = /^(?<external>external:)?(?:\[(?<icon>[^\]]+)])?\[(?<name>[^\]]+)]\((?<url>[^)]+)\)$/;
+const separator = /^---(?:\[(?<icon>[^\]]+)])?(?<name>.+)---|^---$/;
+function createPageTreeBuilder(storage, options, locale, storages) {
+	const { idPrefix, transformers = [], sort = {} } = options;
+	const byName = sort.by === "name";
+	const compare = sort.locales || sort.options ? new Intl.Collator(sort.locales, sort.options).compare : (a, b) => a.localeCompare(b);
+	/** file or folder path -> entry */
+	const entries = /* @__PURE__ */ new Map();
+	const entryOf = /* @__PURE__ */ new Map();
+	const metaPaths = /* @__PURE__ */ new Set();
+	/** format -> file path without extension -> file path */
+	const flattenPaths = /* @__PURE__ */ new Map();
+	let nextId = 0;
+	let usedPages = 0;
+	for (const [path, file] of storage.files) {
+		let paths = flattenPaths.get(file.format);
+		if (!paths) flattenPaths.set(file.format, paths = /* @__PURE__ */ new Map());
+		paths.set(path.slice(0, path.length - extname(path).length), path);
+	}
+	const builder = {
+		resolveFlattenPath,
+		root
+	};
+	const ctx = {
+		transformers,
+		builder,
+		storage,
+		storages,
+		locale,
+		custom: options.context,
+		options
+	};
+	function resolveFlattenPath(name, format) {
+		return flattenPaths.get(format)?.get(name) ?? name;
+	}
+	function createId(localId = `_${nextId++}`) {
+		if (locale) localId = `${locale}:${localId}`;
+		return idPrefix ? `${idPrefix}:${localId}` : localId;
+	}
+	/**
+	* claim a node for `folder`, a node referenced by multiple folders belongs to the highest priority:
+	* `pagesIndex` (3) > path & extract (2) > rest & default index (0), the first one wins a tie.
+	*/
+	function own(folder, entry, priority) {
+		if (!entry.done) return false;
+		const prev = entry.owner;
+		if (prev && prev !== folder) {
+			if (entry.priority >= priority) return false;
+			if (prev.node.index === entry.node) delete prev.node.index;
+			else {
+				const idx = prev.node.children.indexOf(entry.node);
+				if (idx !== -1) prev.node.children.splice(idx, 1);
+			}
+		}
+		entry.owner = folder;
+		entry.priority = Math.max(entry.priority, priority);
+		return true;
+	}
+	function buildFile(path) {
+		const cached = entries.get(path);
+		if (cached) return cached;
+		const file = storage.read(path);
+		if (file?.format !== "page") return;
+		const { title, description, icon } = file.data;
+		let node = {
+			$id: createId(path),
+			type: "page",
+			name: title ?? pathToName(basename(path, extname(path))),
+			description,
+			icon,
+			url: options.url(file.slugs, locale),
+			$ref: path
+		};
+		for (const t of transformers) if (t.file) node = t.file.call(ctx, node, path);
+		const entry = {
+			node,
+			path,
+			title,
+			priority: 0,
+			done: true
+		};
+		entries.set(path, entry);
+		entryOf.set(node, entry);
+		usedPages++;
+		return entry;
+	}
+	function buildFolder(path, isGlobalRoot = false) {
+		const cached = entries.get(path);
+		if (cached) return cached;
+		const files = storage.readDir(path);
+		if (!files) return;
+		let metaPath = resolveFlattenPath(joinPath(path, "meta"), "meta");
+		const metaFile = storage.read(metaPath);
+		let meta = {};
+		if (metaFile?.format === "meta") {
+			meta = metaFile.data;
+			metaPaths.add(metaPath);
+		} else metaPath = void 0;
+		const node = {
+			type: "folder",
+			name: null,
+			root: meta.root,
+			defaultOpen: meta.defaultOpen,
+			description: meta.description,
+			collapsible: meta.collapsible,
+			children: [],
+			$id: createId(path),
+			$ref: metaPath ? {
+				folder: path,
+				meta: metaPath
+			} : { folder: path }
+		};
+		const self = {
+			node,
+			path,
+			priority: 0,
+			done: false
+		};
+		entries.set(path, self);
+		const indexName = meta.pagesIndex || (meta.root ?? isGlobalRoot ? void 0 : "index");
+		const indexPage = indexName && buildFile(resolveFlattenPath(joinPath(path, indexName), "page"));
+		let indexPath;
+		if (indexPage && own(self, indexPage, meta.pagesIndex ? 3 : 0)) {
+			node.index = indexPage.node;
+			indexPath = indexPage.path;
+		} else if (meta.pagesIndex) node.index = resolveLink(meta.pagesIndex);
+		const items = [];
+		const excluded = /* @__PURE__ */ new Set();
+		for (const item of meta.pages ?? ["..."]) {
+			if (item === "..." || item === "z...a") {
+				items.push(item);
+				continue;
+			}
+			const inline = resolveSeparator(item) ?? resolveLink(item);
+			if (inline) {
+				items.push(inline);
+				continue;
+			}
+			if (item.startsWith("!")) {
+				const target = joinPath(path, item.slice(1));
+				excluded.add(target).add(resolveFlattenPath(target, "page"));
+				continue;
+			}
+			if (item.startsWith("...")) {
+				const folder = buildFolder(joinPath(path, item.slice(3)));
+				if (!folder) continue;
+				const { index, children } = folder.node.type === "folder" ? folder.node : {
+					index: folder.node,
+					children: []
+				};
+				const owned = own(self, folder, 2);
+				if (owned) excluded.add(folder.path);
+				for (const child of index ? [index, ...children] : children) {
+					const entry = entryOf.get(child);
+					if (entry && owned) entry.owner = self;
+					else if (entry && !own(self, entry, 2)) continue;
+					items.push(child);
+				}
+				continue;
+			}
+			const target = joinPath(path, item);
+			const entry = buildFolder(target) ?? buildFile(resolveFlattenPath(target, "page"));
+			if (entry && own(self, entry, 2)) {
+				items.push(entry.node);
+				excluded.add(entry.path);
+			}
+		}
+		if (indexPath) {
+			if (excluded.has(indexPath)) delete node.index;
+			else excluded.add(indexPath);
+		}
+		for (const item of items) {
+			if (item === "..." || item === "z...a") {
+				for (const entry of buildRest(files, excluded, item === "z...a")) if (own(self, entry, 0)) node.children.push(entry.node);
+				continue;
+			}
+			const entry = entryOf.get(item);
+			if (!entry || entry.owner === self) node.children.push(item);
+		}
+		if (!metaPath && !isGlobalRoot && node.children.length === 0) {
+			entries.delete(path);
+			if (!indexPage || !node.index) return;
+			indexPage.owner = void 0;
+			indexPage.path = path;
+			entries.set(path, indexPage);
+			return indexPage;
+		}
+		node.icon = meta.icon ?? node.index?.icon;
+		node.name = meta.title ?? node.index?.name;
+		self.title = meta.title ?? (node.index && entryOf.get(node.index)?.title);
+		if (!node.name) {
+			const name = basename(path);
+			self.title = pathToName(group.exec(name)?.[1] ?? name);
+			node.name = self.title;
+		}
+		let result = node;
+		for (const t of transformers) if (t.folder) result = t.folder.call(ctx, result, path, metaPath);
+		self.node = result;
+		self.done = true;
+		entryOf.set(result, self);
+		return self;
+	}
+	/** build the remaining items of a folder for `...` */
+	function buildRest(paths, excluded, reversed) {
+		const out = [];
+		let index;
+		for (const path of paths) {
+			if (excluded.has(path)) continue;
+			const file = buildFile(path);
+			if (file && !index && basename(path, extname(path)) === "index") index = file;
+			const entry = file ?? buildFolder(path);
+			if (entry) out.push(entry);
+		}
+		const factor = reversed ? -1 : 1;
+		return out.sort((a, b) => {
+			if (a === index) return -1;
+			if (b === index) return 1;
+			const type = Number(a.node.type === "folder") - Number(b.node.type === "folder");
+			return factor * (type || compare(byName && a.title || a.path, byName && b.title || b.path));
+		});
+	}
+	function resolveLink(item) {
+		const match = link.exec(item)?.groups;
+		if (!match) return;
+		let node = {
+			$id: createId(),
+			type: "page",
+			icon: match.icon,
+			name: match.name,
+			url: match.url,
+			external: match.external ? true : void 0
+		};
+		for (const t of transformers) if (t.file) node = t.file.call(ctx, node);
+		return node;
+	}
+	function resolveSeparator(item) {
+		const match = separator.exec(item)?.groups;
+		if (!match) return;
+		let node = {
+			$id: createId(),
+			type: "separator",
+			icon: match.icon,
+			name: match.name
+		};
+		for (const t of transformers) if (t.separator) node = t.separator.call(ctx, node);
+		return node;
+	}
+	function root(id = "root", path = "") {
+		const entry = buildFolder(path, true);
+		const folder = entry?.node.type === "folder" ? entry.node : void 0;
+		if (options.noRef) for (const { node } of entries.values()) delete node.$ref;
+		let out = {
+			type: "root",
+			$ref: folder?.$ref,
+			$id: createId(id),
+			name: folder?.name || "Docs",
+			description: folder?.description,
+			children: folder ? folder.children : []
+		};
+		for (const t of transformers) if (t.root) out = t.root.call(ctx, out);
+		visit(out, (node) => void removeUndefined(node));
+		if ((options.generateFallback ?? true) && usedPages + metaPaths.size < storage.files.size) {
+			const unused = new FileSystem();
+			for (const [path, file] of storage.files) if (!entries.has(path) && !metaPaths.has(path)) unused.write(path, file);
+			out.fallback = createPageTreeBuilder(unused, {
+				...options,
+				idPrefix: idPrefix ? `fallback:${idPrefix}` : "fallback",
+				generateFallback: false
+			}, locale, storages).root();
+		}
+		return out;
+	}
+	return builder;
+}
+/**
+* Get item name from file name
+*
+* @param name - file name
+*/
+function pathToName(name) {
+	const [first = "", ...rest] = name;
+	return first.toLocaleUpperCase() + rest.join("").replaceAll("-", " ");
+}
+// src/source/plugins/slugs.ts
+/**
+* Generate slugs for pages if missing.
+*/
+/* @__NO_SIDE_EFFECTS__ */
+function slugsPlugin({ baseSlugs = [], slugs: slugFn }) {
+	const prepended = /* @__PURE__ */ new WeakSet();
+	function generateSlugs(path, file) {
+		const out = slugFn?.(file, () => getSlugs(path)) ?? getSlugs(path);
+		prepended.add(file);
+		return baseSlugs.length > 0 ? [...baseSlugs, ...out] : out;
+	}
+	return {
+		name: "fumadocs:slugs",
+		transformStorage({ storage }) {
+			const indexFiles = [];
+			const taken = /* @__PURE__ */ new Map();
+			for (const [path, file] of storage.files) {
+				if (file.format !== "page") continue;
+				if (file.slugs) {
+					if (baseSlugs.length > 0 && !prepended.has(file)) {
+						file.slugs = [...baseSlugs, ...file.slugs];
+						prepended.add(file);
+					}
+					continue;
+				}
+				if (basename(path, extname(path)) === "index") {
+					indexFiles.push(path);
+					continue;
+				}
+				file.slugs = generateSlugs(path, file);
+				const key = file.slugs.join("/");
+				if (taken.has(key)) throw new Error(`Duplicated slugs "${key}" of ${taken.get(key)} and ${path}`);
+				taken.set(key, path);
+			}
+			for (const path of indexFiles) {
+				const file = storage.read(path);
+				if (file?.format !== "page") continue;
+				file.slugs = generateSlugs(path, file);
+				if (taken.has(file.slugs.join("/"))) file.slugs = [...file.slugs, "index"];
+				const key = file.slugs.join("/");
+				if (taken.has(key)) throw new Error(`Duplicated slugs "${key}" of ${taken.get(key)} and ${path}`);
+				taken.set(key, path);
+			}
+		}
+	};
+}
+const GroupRegex = /^\(.+\)$/;
+function encodeSlug(seg) {
+	return encodeURI(seg).replace(/[#?]/g, encodeURIComponent);
+}
+/**
+* Convert file path into slugs, also encode non-ASCII characters, so they can work in pathname
+*/
+function getSlugs(file) {
+	const dir = dirname(file);
+	const name = basename(file, extname(file));
+	const slugs = [];
+	for (const seg of dir.split("/")) if (seg.length > 0 && !GroupRegex.test(seg)) slugs.push(encodeSlug(seg));
+	if (GroupRegex.test(name)) throw new Error(`Cannot use folder group in file names: ${file}`);
+	if (name !== "index") slugs.push(encodeSlug(name));
+	return slugs;
+}
+// src/source/loader.ts
+/** decoded, generated slugs are URI encoded but some routers pass them decoded */
+function slugsKey(slugs) {
+	const key = slugs.join("/");
+	if (!key.includes("%")) return key;
+	try {
+		return decodeURIComponent(key);
+	} catch {
+		return key;
+	}
+}
+function createPageIndexer({ url }) {
+	/** locale (empty without i18n) -> index */
+	const indexes = /* @__PURE__ */ new Map();
+	const binders = /* @__PURE__ */ new WeakMap();
+	return {
+		scan(storage, lang) {
+			const index = {
+				pages: /* @__PURE__ */ new Map(),
+				pathToPage: /* @__PURE__ */ new Map(),
+				pathToMeta: /* @__PURE__ */ new Map(),
+				urlToPath: /* @__PURE__ */ new Map()
+			};
+			indexes.set(lang ?? "", index);
+			for (const [path, item] of storage.files) {
+				if (item.format === "meta") {
+					index.pathToMeta.set(path, {
+						type: item.type,
+						path: item.path,
+						absolutePath: item.absolutePath,
+						data: item.data
+					});
+					continue;
+				}
+				const page = {
+					type: item.type,
+					path: item.path,
+					absolutePath: item.absolutePath,
+					url: url(item.slugs, lang),
+					slugs: item.slugs,
+					data: withTitle(item.data, path),
+					params: item.params,
+					locale: lang
+				};
+				if (item.dataAt) binders.set(page, {
+					path,
+					bind: item.dataAt
+				});
+				index.pathToPage.set(path, page);
+				index.pages.set(slugsKey(page.slugs), page);
+				index.urlToPath.set(page.url, path);
+			}
+		},
+		getPage(path, lang = "") {
+			return indexes.get(lang)?.pathToPage.get(path);
+		},
+		getPageByUrl(url, lang = "") {
+			const index = indexes.get(lang);
+			const path = index?.urlToPath.get(url);
+			return path ? index?.pathToPage.get(path) : void 0;
+		},
+		/** the path of a page in the storage, without locale and with its params filled */
+		getPath(page) {
+			return indexes.get(page.locale ?? "")?.urlToPath.get(page.url);
+		},
+		getMeta(path, lang = "") {
+			return indexes.get(lang)?.pathToMeta.get(path);
+		},
+		getPageBySlugs(slugs, lang = "") {
+			return indexes.get(lang)?.pages.get(slugsKey(slugs));
+		},
+		/** the page with props passed to its content, not cached */
+		withProps(page, props) {
+			const binder = binders.get(page);
+			if (!binder) return page;
+			const { path, bind } = binder;
+			return {
+				...page,
+				data: withTitle(bind(page.params ?? {}, {
+					props,
+					data: page.data
+				}), path)
+			};
+		},
+		/** do not filter by language if `lang` is not specified */
+		getPages(lang) {
+			const out = [];
+			for (const [key, index] of indexes) {
+				if (lang !== void 0 && key !== lang) continue;
+				for (const page of index.pages.values()) out.push(page);
+			}
+			return out;
+		}
+	};
+}
+function withTitle(data, path) {
+	if (data.title !== void 0) return data;
+	return {
+		...data,
+		title: pathToName(basename(path, extname(path)))
+	};
+}
+/* @__NO_SIDE_EFFECTS__ */
+function createGetUrl(baseUrl, i18n) {
+	const hideLocale = i18n?.hideLocale ?? "never";
+	let base = "";
+	for (const seg of baseUrl.split("/")) if (seg.length > 0) base += `/${seg}`;
+	return (slugs, locale) => {
+		const showLocale = hideLocale === "never" || hideLocale === "default-locale" && locale !== i18n?.defaultLanguage;
+		let url = locale && showLocale ? `/${locale}${base}` : base;
+		for (const slug of slugs) if (slug.length > 0) url += `/${slug}`;
+		return url || "/";
+	};
+}
+/* @__NO_SIDE_EFFECTS__ */
+function loader(...args) {
+	const loaderConfig = args.length === 2 ? resolveConfig(args[0], args[1]) : resolveConfig(args[0].source, args[0]);
+	const { i18n } = loaderConfig;
+	const storage = i18n ? createContentStorageBuilder(loaderConfig).i18n() : createContentStorageBuilder(loaderConfig).single();
+	const indexer = createPageIndexer(loaderConfig);
+	if (storage instanceof FileSystem) indexer.scan(storage);
+	else for (const locale in storage) indexer.scan(storage[locale], locale);
+	let pageTrees;
+	const serializedTrees = /* @__PURE__ */ new WeakMap();
+	function getPageTrees() {
+		if (pageTrees) return pageTrees;
+		const { plugins, url, pageTree: pageTreeConfig } = loaderConfig;
+		const transformers = [];
+		if (pageTreeConfig?.transformers) transformers.push(...pageTreeConfig.transformers);
+		for (const plugin of plugins) if (plugin.transformPageTree) transformers.push(plugin.transformPageTree);
+		const options = {
+			url,
+			...pageTreeConfig,
+			transformers
+		};
+		if (storage instanceof FileSystem) return pageTrees = createPageTreeBuilder(storage, options).root();
+		const out = {};
+		for (const locale in storage) out[locale] = createPageTreeBuilder(storage[locale], options, locale, storage).root();
+		return pageTrees = out;
+	}
+	const out = {
+		_i18n: i18n,
+		get pageTree() {
+			return getPageTrees();
+		},
+		set pageTree(v) {
+			pageTrees = v;
+		},
+		getPageByHref(href, { dir = "", language = i18n?.defaultLanguage } = {}) {
+			const [, value, hash] = /^([^?#]*)[^#]*(?:#(.*))?$/s.exec(href);
+			let target;
+			if (value.startsWith("./") || value.startsWith("../")) {
+				let decoded = value;
+				try {
+					decoded = decodeURIComponent(value);
+				} catch {}
+				const path = joinPath(dir, decoded);
+				target = indexer.getPage(path, language);
+			} else target = indexer.getPageByUrl(value, language);
+			if (target) return {
+				page: target,
+				hash
+			};
+		},
+		resolveHref(href, parent) {
+			const path = indexer.getPath(parent);
+			if (path && (href.startsWith("./") || href.startsWith("../"))) {
+				const target = this.getPageByHref(href, {
+					dir: dirname(path),
+					language: parent.locale
+				});
+				if (target) return href.replace(/^[^?#]*/, () => target.page.url);
+			}
+			return href;
+		},
+		getPages(language) {
+			return indexer.getPages(language);
+		},
+		getLanguages() {
+			const list = [];
+			if (!i18n) return list;
+			for (const language of i18n.languages) list.push({
+				language,
+				pages: this.getPages(language)
+			});
+			return list;
+		},
+		getPage(slugs = [], options) {
+			const { language = i18n?.defaultLanguage, props } = typeof options === "object" ? options : { language: options };
+			const page = indexer.getPageBySlugs(slugs, language);
+			return page && props ? indexer.withProps(page, props) : page;
+		},
+		getPageByUrl(url, language) {
+			if (language !== void 0 || !i18n) return indexer.getPageByUrl(url, language);
+			for (const lang of i18n.languages) {
+				const page = indexer.getPageByUrl(url, lang);
+				if (page) return page;
+			}
+		},
+		getNodeMeta(node, language = i18n?.defaultLanguage) {
+			const ref = node.$ref;
+			if (!ref?.meta) return;
+			return indexer.getMeta(ref.meta, language);
+		},
+		getNodePage(node, language = i18n?.defaultLanguage) {
+			const ref = node.$ref;
+			if (!ref) return;
+			return indexer.getPage(ref, language);
+		},
+		getPageTree(locale) {
+			if (i18n) {
+				const trees = getPageTrees();
+				if (locale && trees[locale]) return trees[locale];
+				return trees[i18n.defaultLanguage];
+			}
+			return getPageTrees();
+		},
+		generateParams(slug = "slug", lang = "lang") {
+			const params = [];
+			if (!i18n) {
+				for (const page of this.getPages()) params.push({ [slug]: page.slugs });
+				return params;
+			}
+			for (const entry of this.getLanguages()) for (const page of entry.pages) params.push({
+				[slug]: page.slugs,
+				[lang]: entry.language
+			});
+			return params;
+		},
+		async serializePageTree(tree) {
+			let out = serializedTrees.get(tree);
+			if (out) return out;
+			const { renderToString } = await import("react-dom/server.edge");
+			out = {
+				$fumadocs_loader: "page-tree",
+				data: JSON.stringify(visit(tree, (node) => {
+					node = { ...node };
+					if ("icon" in node && node.icon) node.icon = renderToString(node.icon);
+					if (node.name) node.name = renderToString(node.name);
+					if ("description" in node && node.description) node.description = renderToString(node.description);
+					if ("children" in node) node.children = [...node.children];
+					return node;
+				}))
+			};
+			serializedTrees.set(tree, out);
+			return out;
+		}
+	};
+	if (isStaticSource(loaderConfig.input)) loaderConfig.input.configureStatic?.({ loader: out });
+	else for (const [k, v] of Object.entries(loaderConfig.input)) v.configureStatic?.({
+		loader: out,
+		source: k
+	});
+	return out;
+}
+function resolveConfig(input, { slugs, baseSlugs, icon, plugins = [], baseUrl, url, ...base }) {
+	let config = {
+		...base,
+		url: url ? (...args) => normalizeUrl(url(...args)) : /* @__PURE__ */ createGetUrl(baseUrl, base.i18n),
+		input,
+		plugins: buildPlugins([
+			icon && /* @__PURE__ */ iconPlugin(icon),
+			...typeof plugins === "function" ? plugins({ typedPlugin: (plugin) => plugin }) : plugins,
+			/* @__PURE__ */ slugsPlugin({
+				slugs,
+				baseSlugs
+			})
+		])
+	};
+	for (const plugin of config.plugins) {
+		const result = plugin.config?.(config);
+		if (result) config = result;
+	}
+	return config;
+}
+const priorityMap = {
+	pre: 1,
+	default: 0,
+	post: -1
+};
+function buildPlugins(plugins, sort = true) {
+	const flatten = [];
+	for (const plugin of plugins) if (Array.isArray(plugin)) flatten.push(...buildPlugins(plugin, false));
+	else if (plugin) flatten.push(plugin);
+	if (sort) return flatten.sort((a, b) => priorityMap[b.enforce ?? "default"] - priorityMap[a.enforce ?? "default"]);
+	return flatten;
+}
+// src/source/dynamic.ts
+/** content loader API for static & dynamic content sources, with in-memory cache. */
+function dynamicLoader(input, options) {
+	let cachedLoader;
+	const memoryCache = /* @__PURE__ */ new Map();
+	async function resolveSources() {
+		if (isStaticSource(input) || isDynamicSource(input)) return resolveSource(input);
+		const entries = await Promise.all(Object.entries(input).map(async ([k, v]) => [k, await resolveSource(v)]));
+		return Object.fromEntries(entries);
+	}
+	function resolveSource(v) {
+		if (isStaticSource(v)) return v;
+		const mapFiles = (files) => ({
+			baseDir: v.baseDir,
+			files,
+			configureStatic: v.configureStatic
+		});
+		if (!v.cache || v.cache === "memory") {
+			const cached = memoryCache.get(v);
+			if (cached && (cached.expires === void 0 || Date.now() < cached.expires)) return cached.value;
+			const value = Promise.resolve(v.files()).then(mapFiles).catch((e) => {
+				if (memoryCache.get(v)?.value === value) memoryCache.delete(v);
+				throw e;
+			});
+			memoryCache.set(v, {
+				value,
+				expires: v.staleTime !== void 0 ? Date.now() + v.staleTime : void 0
+			});
+			return value;
+		}
+		return Promise.resolve(v.files()).then(mapFiles);
+	}
+	const dynamicLoader = {
+		get: cache(async () => {
+			const resolved = await resolveSources();
+			if (cachedLoader && isEqual(cachedLoader.input, resolved)) return cachedLoader.value;
+			cachedLoader = {
+				input: resolved,
+				value: /* @__PURE__ */ loader(resolved, options)
+			};
+			return cachedLoader.value;
+		}),
+		$inferPage: void 0,
+		$inferMeta: void 0,
+		async revalidate(name) {
+			dynamicLoader.invalidate(name);
+			if (name === void 0) await resolveSources();
+			else if (!isStaticSource(input) && !isDynamicSource(input)) await resolveSource(input[name]);
+		},
+		invalidate(name) {
+			if (isStaticSource(input)) return;
+			if (name === void 0) {
+				memoryCache.clear();
+				if (isDynamicSource(input)) input.invalidate?.();
+				else for (const v of Object.values(input)) if (isDynamicSource(v)) v.invalidate?.();
+				return;
+			}
+			if (isDynamicSource(input)) return;
+			const s = input[name];
+			if (!isDynamicSource(s)) return;
+			memoryCache.delete(s);
+			s.invalidate?.();
+		}
+	};
+	if (isDynamicSource(input) || isStaticSource(input)) input.configureDynamic?.({ loader: dynamicLoader });
+	else for (const [k, v] of Object.entries(input)) v.configureDynamic?.({
+		loader: dynamicLoader,
+		source: k
+	});
+	return dynamicLoader;
+}
+function isEqual(a, b) {
+	if (isStaticSource(a) && isStaticSource(b)) return isEqualShallow(a.files, b.files);
+	if (!isStaticSource(a) && !isStaticSource(b)) return Object.keys(b).every((k) => isEqualShallow(a[k].files, b[k].files));
+	return false;
+}
+export { getFolderParams as a, update as c, getSlugs as i, FileSystem as l, createGetUrl as n, getStaticParams as o, loader as r, isDynamicPath as s, dynamicLoader as t, path_exports as u };

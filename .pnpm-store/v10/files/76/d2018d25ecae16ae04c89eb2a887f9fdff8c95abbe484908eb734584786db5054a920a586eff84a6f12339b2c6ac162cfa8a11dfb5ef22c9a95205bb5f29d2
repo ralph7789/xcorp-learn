@@ -1,0 +1,100 @@
+import { pathToFileURL } from "node:url";
+import { s as frontmatterValue } from "./adapter-DXCmGp3J.js";
+import { t as listCode } from "./code-output-CvL35taM.js";
+import { t as showConditions } from "./show-C8nRNQdd.js";
+// src/loaders/mdx/build-satteri.ts
+async function buildSatteriMDX(core, collection, { filePath, frontmatter, frontmatterCode, source, _compiler, isDevelopment }) {
+	const satteriOptions = await getSatteriOptions(core.getConfig(), collection);
+	const format = filePath.endsWith(".mdx") ? "mdx" : "md";
+	const postprocess = {
+		_format: format,
+		...collection?.postprocess
+	};
+	const [{ compileMdx }, { remarkLlms }, { remarkInclude }] = await Promise.all([
+		import(
+			/* turbopackOptional: true */
+			"@fumadocs/satteri/compile"
+),
+		import(
+			/* turbopackOptional: true */
+			"@fumadocs/satteri/remark-llms"
+),
+		import(
+			/* turbopackOptional: true */
+			"@fumadocs/satteri/remark-include"
+)
+	]);
+	const data = {
+		frontmatter,
+		_frontmatterCode: frontmatterCode,
+		_compiler,
+		_cwd: collection?.cwd,
+		_valueToExport: collection?.postprocess?.valueToExport,
+		unstable_runtimeOutputs: collection !== void 0
+	};
+	const mdastPlugins = [remarkInclude({ cwd: collection?.cwd })];
+	if (satteriOptions.mdastPlugins) mdastPlugins.push(...satteriOptions.mdastPlugins);
+	if (postprocess.includeProcessedMarkdown) mdastPlugins.push(remarkLlms(typeof postprocess.includeProcessedMarkdown === "object" ? postprocess.includeProcessedMarkdown : void 0));
+	mdastPlugins.push(postprocessPlugin(postprocess));
+	return { code: (await compileMdx({
+		source,
+		filePath,
+		format,
+		frontmatter,
+		isDevelopment,
+		options: {
+			...satteriOptions,
+			fileURL: pathToFileURL(filePath),
+			data,
+			mdastPlugins
+		}
+	})).code };
+}
+/** Parse a page into mdast with the Sätteri features of its collection. */
+async function parseSatteriMDX(core, collection, { source }) {
+	const [{ features }, { mdxToMdast }] = await Promise.all([getSatteriOptions(core.getConfig(), collection), import(
+		/* turbopackOptional: true */
+		"satteri"
+)]);
+	return mdxToMdast(source, {
+		features,
+		position: true
+	});
+}
+function postprocessPlugin({ extractLinkReferences = false }) {
+	return {
+		name: "remark-postprocess",
+		before(_root, ctx) {
+			if (extractLinkReferences) ctx.data.extractedReferences ??= [];
+		},
+		link(node, ctx) {
+			if (!extractLinkReferences) return;
+			const when = showConditions(node, ctx);
+			ctx.data.extractedReferences.push({
+				code: JSON.stringify({ href: node.url }),
+				when
+			});
+		},
+		collectExports({ data, addExport }) {
+			if (data._frontmatterCode) addExport("frontmatter", frontmatterValue(data.frontmatter ?? {}, data._frontmatterCode));
+			if (extractLinkReferences) addExport("extractedReferences", listCode(data.extractedReferences, false));
+		}
+	};
+}
+/** by the collection or the config they are from */
+const satteriOptionsCache = /* @__PURE__ */ new WeakMap();
+async function resolvePresetOptions(input) {
+	const options = typeof input === "function" ? await input() : input;
+	const { applySatteriPreset } = await import(
+		/* turbopackOptional: true */
+		"@fumadocs/satteri/preset"
+);
+	return applySatteriPreset(options)("bundler");
+}
+function getSatteriOptions(config, collection) {
+	const owner = collection?.satteriOptions ? collection : config;
+	let result = satteriOptionsCache.get(owner);
+	if (!result) satteriOptionsCache.set(owner, result = resolvePresetOptions(owner.satteriOptions));
+	return result;
+}
+export { buildSatteriMDX, parseSatteriMDX };

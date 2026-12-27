@@ -1,0 +1,68 @@
+"use client";
+import * as React from "react";
+import { LightboxThumbnailDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxStableContext } from "./lightbox-context.js";
+import { useLightboxStoreValue } from "./lightbox-store.js";
+import { useLightboxThumbnailStripContextOptional } from "./lightbox-thumbnail-strip-context.js";
+import { useLightboxThumbnailGroupContextOptional } from "./lightbox-thumbnail-group-context.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-thumbnail.js
+const thumbnailStateAttributesMapping = {
+	active: (value) => value ? { "data-active": "" } : null,
+	index: (value) => ({ "data-index": String(value) })
+};
+const LightboxThumbnail = React.forwardRef(function LightboxThumbnail2(props, forwardedRef) {
+	const { render, index, ...elementProps } = props;
+	const { store, setActiveIndex, baseId } = useLightboxStableContext();
+	const thumbnailStrip = useLightboxThumbnailStripContextOptional();
+	const group = useLightboxThumbnailGroupContextOptional();
+	const isActive = useLightboxStoreValue(store, (state2) => index === state2.activeIndex);
+	const tabId = `${baseId}-tab-${index}`;
+	const panelId = `${baseId}-panel-${index}`;
+	const assignRef = React.useCallback((node) => {
+		group?.registerThumb(index, node);
+		thumbnailStrip?.registerThumb(index, node);
+		if (typeof forwardedRef === "function") forwardedRef(node);
+		else if (forwardedRef) forwardedRef.current = node;
+	}, [
+		index,
+		group,
+		thumbnailStrip,
+		forwardedRef
+	]);
+	const handleClick = React.useCallback(() => {
+		if (thumbnailStrip) {
+			thumbnailStrip.selectIndex(index);
+			return;
+		}
+		setActiveIndex(index, "thumbnail");
+	}, [
+		index,
+		setActiveIndex,
+		thumbnailStrip
+	]);
+	const state = React.useMemo(() => ({
+		active: isActive,
+		index
+	}), [isActive, index]);
+	return useRender({
+		render,
+		ref: assignRef,
+		state,
+		stateAttributesMapping: thumbnailStateAttributesMapping,
+		props: mergeProps({
+			type: "button",
+			role: "tab",
+			[LightboxThumbnailDataAttributes.thumbnail]: "",
+			id: tabId,
+			"aria-selected": isActive,
+			"aria-controls": panelId,
+			tabIndex: isActive ? 0 : -1,
+			onClick: handleClick
+		}, elementProps),
+		defaultTagName: "button"
+	});
+});
+LightboxThumbnail.displayName = "LightboxThumbnail";
+export { LightboxThumbnail };

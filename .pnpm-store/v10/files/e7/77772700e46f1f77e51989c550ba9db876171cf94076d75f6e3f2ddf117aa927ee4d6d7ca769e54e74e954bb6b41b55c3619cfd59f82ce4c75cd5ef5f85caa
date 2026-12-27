@@ -1,0 +1,30 @@
+import { a as UseSearchOptions, o as UseSearchReturn } from "../../use-search-CToetKWo.js";
+import { AnyZBSearch, SearchParams } from "zbsearch";
+export interface StaticOptions {
+  /**
+   * Where to download exported search indexes (URL)
+   *
+   * @defaultValue '/api/search'
+   */
+  from?: string;
+  /**
+   * Customize how the search database is initialized (advanced).
+   */
+  initDB?: () => AnyZBSearch | Promise<AnyZBSearch>;
+  /**
+   * Filter results with specific tag(s).
+   */
+  tag?: string | string[];
+  /**
+   * Filter by locale (for i18n)
+   */
+  locale?: string;
+  /**
+   * extra options for search
+   */
+  search?: Partial<SearchParams<AnyZBSearch>>;
+}
+/**
+ * Search the indexes exported by the search server, in the browser.
+ */
+export declare function useStaticSearch({ from, locale, tag, ...rest }?: StaticOptions & UseSearchOptions): UseSearchReturn;

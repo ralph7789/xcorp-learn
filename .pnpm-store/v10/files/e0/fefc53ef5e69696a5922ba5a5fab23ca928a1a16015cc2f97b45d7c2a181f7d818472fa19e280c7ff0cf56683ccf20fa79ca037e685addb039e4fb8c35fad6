@@ -1,0 +1,19 @@
+import { adopt, appendStyleElement, supportsConstructedSheets } from "./lightbox-style-sheets.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/vt-style-sheets.js
+const ADOPTED_MARKERS = /* @__PURE__ */ Symbol.for("ramka.vt.adoptedMarkers");
+function adoptedMarkers(doc) {
+	return doc[ADOPTED_MARKERS] ?? (doc[ADOPTED_MARKERS] = /* @__PURE__ */ new Set());
+}
+function ensureLibrarySheet(marker, buildCss, prepend = false) {
+	if (typeof document === "undefined") return;
+	if (supportsConstructedSheets()) {
+		const markers = adoptedMarkers(document);
+		if (markers.has(marker)) return;
+		markers.add(marker);
+		adopt(buildCss());
+		return;
+	}
+	if (document.head.querySelector(`style[${marker}]`)) return;
+	appendStyleElement(buildCss(), marker, prepend);
+}
+export { ensureLibrarySheet };

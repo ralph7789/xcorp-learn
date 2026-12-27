@@ -1,0 +1,8 @@
+import { HighlightsOptions } from "fumadocs-core/highlight/highlights";
+import { HighlightOptions } from "fumadocs-core/highlight";
+import { DynamicCodeblockProps as DynamicCodeblockProps$1 } from "./dynamic-codeblock.core.js";
+export interface DynamicCodeblockProps extends Omit<DynamicCodeblockProps$1, 'highlighter' | 'components'> {
+  /** Options of the highlighter, like `themes`, read on the first render. */
+  options?: HighlightsOptions & Pick<HighlightOptions, 'components'>;
+}
+export declare function DynamicCodeBlock({ options, ...props }: DynamicCodeblockProps): import("react").JSX.Element;

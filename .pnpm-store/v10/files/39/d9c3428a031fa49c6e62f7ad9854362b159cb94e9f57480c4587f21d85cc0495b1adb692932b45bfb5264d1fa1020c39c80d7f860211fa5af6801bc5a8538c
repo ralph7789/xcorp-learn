@@ -1,0 +1,275 @@
+"use client";
+import { jsx } from "react/jsx-runtime";
+import * as React from "react";
+import { LightboxItemDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxStableContext } from "./lightbox-context.js";
+import { useLightboxStoreValue } from "./lightbox-store.js";
+import { tryPaintCanvasPlaceholder } from "./lightbox-placeholder.js";
+import { useSlidesPreload } from "./lightbox-slides.js";
+import { useAccessibleNameWarning } from "./use-accessible-name-warning.js";
+import { useIsServerPaint } from "./use-server-paint.js";
+import { inertWhen } from "../react-compat.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-item.js
+const LightboxItemContext = React.createContext(null);
+function useOptionalLightboxItemContext() {
+	return React.useContext(LightboxItemContext);
+}
+const itemStateAttributesMapping = {
+	active: (value) => value ? { "data-active": "" } : null,
+	index: (value) => ({ "data-index": String(value) })
+};
+const LightboxItem = React.forwardRef(function LightboxItem2(props, forwardedRef) {
+	const { render, index, itemId, caption, children, style, ...elementProps } = props;
+	const { store, registerCaption, registerItem, registerItemId, activeItemElementRef, itemMorphElementsRef, openingTriggerIndexRef, openingTriggerElementRef, openingTriggerImageRef, triggerAt, openTransitionPendingRef, subscribeOpenComplete, baseId } = useLightboxStableContext();
+	const preload = useSlidesPreload();
+	const isActive = useLightboxStoreValue(store, (state2) => !state2.resolvingOpen && index === state2.activeIndex);
+	const isServerPaint = useIsServerPaint();
+	const isVisible = useLightboxStoreValue(store, (state2) => {
+		if (state2.resolvingOpen) return false;
+		const linearDist = Math.abs(index - state2.activeIndex);
+		return (state2.loop && state2.itemCount > 0 ? Math.min(linearDist, state2.itemCount - linearDist) : linearDist) <= preload;
+	});
+	const hasTablist = useLightboxStoreValue(store, (state2) => state2.hasTablist);
+	const internalRef = React.useRef(null);
+	const imageNodeRef = React.useRef(null);
+	const morphNodeRef = React.useRef(null);
+	const mediaNodeRef = React.useRef(null);
+	const warnedRef = React.useRef(false);
+	const registerMorphElement = React.useCallback(() => {
+		const container = internalRef.current;
+		const registry = itemMorphElementsRef.current;
+		if (!container || !registry) return;
+		const node = morphNodeRef.current ?? mediaNodeRef.current ?? imageNodeRef.current;
+		if (node) registry.set(container, node);
+		else registry.delete(container);
+	}, [itemMorphElementsRef]);
+	const mergedRefCallback = React.useCallback((node) => {
+		const prev = internalRef.current;
+		internalRef.current = node;
+		if (node) registerMorphElement();
+		else if (prev) itemMorphElementsRef.current?.delete(prev);
+		if (typeof forwardedRef === "function") forwardedRef(node);
+		else if (forwardedRef) forwardedRef.current = node;
+	}, [
+		forwardedRef,
+		itemMorphElementsRef,
+		registerMorphElement
+	]);
+	const nameCheckedRef = useAccessibleNameWarning("Lightbox.Item", mergedRefCallback, {
+		namedByContent: false,
+		hint: "A slide is a `group`, so its caption does not name it — pass `aria-label` carrying the position (the APG carousel pattern puts it in the name, e.g. `${i + 1} of ${photos.length}` in your own wording)."
+	});
+	const imageRef = React.useCallback((node) => {
+		imageNodeRef.current = node;
+		registerMorphElement();
+	}, [registerMorphElement]);
+	const morphRef = React.useCallback((node) => {
+		morphNodeRef.current = node;
+		registerMorphElement();
+	}, [registerMorphElement]);
+	const registerMedia = React.useCallback((node) => {
+		mediaNodeRef.current = node;
+		registerMorphElement();
+	}, [registerMorphElement]);
+	React.useLayoutEffect(() => {
+		if (process.env.NODE_ENV !== "production" && typeof itemId !== "string") {
+			console.error(`[ramka] Lightbox.Item index=${index} needs an \`itemId\`.`);
+			return;
+		}
+		return registerItemId(itemId, index);
+	}, [
+		itemId,
+		index,
+		registerItemId
+	]);
+	const setMediaPlaceholderRef = React.useRef(null);
+	const registerPlaceholder = React.useCallback((setPlaceholder) => {
+		setMediaPlaceholderRef.current = setPlaceholder;
+	}, []);
+	React.useLayoutEffect(() => {
+		if (!isVisible) return;
+		const img = imageNodeRef.current;
+		if (!img) return;
+		if (img.complete && img.naturalWidth > 0) return;
+		const clicked = openingTriggerIndexRef.current === index ? openingTriggerImageRef.current : null;
+		const trigger = triggerAt(index);
+		const source = clicked ?? trigger?.image ?? null;
+		const src = source?.currentSrc ?? "";
+		if (!src) {
+			if (process.env.NODE_ENV !== "production" && !warnedRef.current) {
+				const hasTriggerImage = !!trigger?.image;
+				const triggerRoot = (openingTriggerIndexRef.current === index ? openingTriggerElementRef.current : null) ?? trigger?.element ?? null;
+				if (!(trigger?.standIn ?? false) && !!triggerRoot?.querySelector("img") && !hasTriggerImage) {
+					warnedRef.current = true;
+					console.warn(`[ramka] Lightbox.Item index=${index}: image not yet loaded and no placeholder source found, so the open transition may flash a blank frame. Attach \`imageRef\` on Lightbox.Trigger's <img> (via its render function) to bridge it, or pass an already-loaded image.`);
+				}
+			}
+			return;
+		}
+		const cs = getComputedStyle(img);
+		const fit = cs.objectFit === "contain" ? "contain" : "cover";
+		const canvasHost = morphNodeRef.current ?? mediaNodeRef.current;
+		const canvasRestore = canvasHost && canvasHost !== img ? tryPaintCanvasPlaceholder({
+			img,
+			source,
+			fit,
+			objectPosition: cs.objectPosition,
+			host: canvasHost
+		}) : null;
+		let restore;
+		if (canvasRestore) {
+			const notifyMedia = canvasHost === mediaNodeRef.current;
+			if (notifyMedia) setMediaPlaceholderRef.current?.(true);
+			restore = () => {
+				canvasRestore();
+				if (notifyMedia) setMediaPlaceholderRef.current?.(false);
+			};
+		} else {
+			const saved = {
+				image: img.style.backgroundImage,
+				size: img.style.backgroundSize,
+				position: img.style.backgroundPosition,
+				repeat: img.style.backgroundRepeat
+			};
+			restore = () => {
+				img.style.backgroundImage = saved.image;
+				img.style.backgroundSize = saved.size;
+				img.style.backgroundPosition = saved.position;
+				img.style.backgroundRepeat = saved.repeat;
+			};
+			img.style.backgroundImage = `url("${src}")`;
+			const boxW = img.clientWidth;
+			const boxH = img.clientHeight;
+			const natW = source?.naturalWidth ?? 0;
+			const natH = source?.naturalHeight ?? 0;
+			if (boxW > 0 && boxH > 0 && natW > 0 && natH > 0) {
+				const scale = fit === "contain" ? Math.min(boxW / natW, boxH / natH) : Math.max(boxW / natW, boxH / natH);
+				img.style.backgroundSize = `${natW * scale}px ${natH * scale}px`;
+			} else img.style.backgroundSize = fit;
+			img.style.backgroundPosition = cs.objectPosition || "center";
+			img.style.backgroundRepeat = "no-repeat";
+		}
+		let cleared = false;
+		let rafA = 0;
+		let rafB = 0;
+		let imagePainted = false;
+		let openSettled = !openTransitionPendingRef.current;
+		const tryRestore = () => {
+			if (cleared || !imagePainted || !openSettled) return;
+			cleared = true;
+			restore();
+		};
+		const markPainted = () => {
+			imagePainted = true;
+			tryRestore();
+		};
+		const scheduleRestore = () => {
+			if (cleared) return;
+			rafA = requestAnimationFrame(() => {
+				rafB = requestAnimationFrame(markPainted);
+			});
+		};
+		const onLoad = () => {
+			if (cleared) return;
+			if (typeof img.decode === "function") img.decode().then(scheduleRestore, scheduleRestore);
+			else scheduleRestore();
+		};
+		img.addEventListener("load", onLoad);
+		const unsubscribeOpenComplete = openSettled ? null : subscribeOpenComplete(() => {
+			openSettled = true;
+			tryRestore();
+		});
+		return () => {
+			img.removeEventListener("load", onLoad);
+			unsubscribeOpenComplete?.();
+			if (rafA) cancelAnimationFrame(rafA);
+			if (rafB) cancelAnimationFrame(rafB);
+			if (!cleared) restore();
+		};
+	}, [isVisible]);
+	React.useLayoutEffect(() => {
+		if (isActive && internalRef.current) activeItemElementRef.current = internalRef.current;
+	}, [isActive, activeItemElementRef]);
+	React.useEffect(() => {
+		return registerItem(index);
+	}, [index, registerItem]);
+	React.useEffect(() => {
+		if (caption !== void 0) return registerCaption(index, caption);
+	}, [
+		index,
+		caption,
+		registerCaption
+	]);
+	const resolvedChildren = React.useMemo(() => {
+		if (!isVisible) return null;
+		return typeof children === "function" ? children({
+			active: isActive,
+			visible: isVisible,
+			index,
+			imageRef,
+			morphRef
+		}) : children;
+	}, [
+		isVisible,
+		isActive,
+		index,
+		children,
+		imageRef,
+		morphRef
+	]);
+	const state = React.useMemo(() => ({
+		active: isActive,
+		index
+	}), [isActive, index]);
+	const panelId = `${baseId}-panel-${index}`;
+	const tabId = `${baseId}-tab-${index}`;
+	const semanticProps = hasTablist ? {
+		role: "tabpanel",
+		"aria-labelledby": tabId
+	} : { role: "group" };
+	const itemContextValue = React.useMemo(() => ({
+		index,
+		active: isActive,
+		imageRef,
+		morphRef,
+		registerMedia,
+		registerPlaceholder
+	}), [
+		index,
+		isActive,
+		imageRef,
+		morphRef,
+		registerMedia,
+		registerPlaceholder
+	]);
+	const rendered = useRender({
+		render,
+		ref: nameCheckedRef,
+		state,
+		stateAttributesMapping: itemStateAttributesMapping,
+		props: mergeProps({
+			[LightboxItemDataAttributes.item]: "",
+			...isActive && isServerPaint ? { [LightboxItemDataAttributes.ssrActive]: "" } : null,
+			id: panelId,
+			...semanticProps,
+			"aria-hidden": !isActive,
+			...inertWhen(!isActive),
+			style: {
+				width: "100%",
+				height: "100%",
+				willChange: isActive ? "transform" : void 0,
+				...style
+			}
+		}, elementProps, { children: resolvedChildren }),
+		defaultTagName: "div"
+	});
+	if (!isVisible) return null;
+	return /* @__PURE__ */ jsx(LightboxItemContext.Provider, {
+		value: itemContextValue,
+		children: rendered
+	});
+});
+LightboxItem.displayName = "LightboxItem";
+export { LightboxItem, LightboxItemContext, useOptionalLightboxItemContext };

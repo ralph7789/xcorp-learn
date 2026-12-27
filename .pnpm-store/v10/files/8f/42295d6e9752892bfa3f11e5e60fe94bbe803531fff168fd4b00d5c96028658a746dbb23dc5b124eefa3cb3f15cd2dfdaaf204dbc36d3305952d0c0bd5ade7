@@ -1,0 +1,377 @@
+import { VIEW_TRANSITION_NAME } from "./vt-constants.js";
+import { isFirefox } from "./is-firefox.js";
+import { LightboxDocumentDataAttributes } from "./lightbox-data-attributes.js";
+import { compensatedMorphRadiusAt, parseMorphRadiusList } from "./vt-morph-radius.js";
+import { VIEW_TRANSITION_PRESETS, morphTiming } from "./vt-timing.js";
+import { LightboxDocumentCssVars } from "./lightbox-css-vars.js";
+import { insertLibrarySheet, supportsConstructedSheets } from "./lightbox-style-sheets.js";
+import { ensureLibrarySheet } from "./vt-style-sheets.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/vt-composited-morph.js
+const COMPOSITED_ATTR = "data-ramka-vt-composited";
+const COMPOSITED_CSS_ATTR = "data-ramka-vt-composited-css";
+const CSS_KEYFRAMES = {
+	group: "ramka-vt-cm-group",
+	radius: "ramka-vt-cm-radius",
+	old: "ramka-vt-cm-old",
+	new: "ramka-vt-cm-new"
+};
+const CSS_KEYFRAME_SLOTS = 16;
+function keyframeName(base, slot) {
+	return `${base}-${slot}`;
+}
+let cssPathSheet = null;
+let usedKeyframeSlots = 0;
+let cssPathCleanupTimer = null;
+let cssPathStyleEl = null;
+function clearCssPathSheetRules() {
+	usedKeyframeSlots = 0;
+	if (!cssPathSheet) return;
+	while (cssPathSheet.cssRules.length > 0) cssPathSheet.deleteRule(cssPathSheet.cssRules.length - 1);
+}
+function prewarmCompositedCssSheet() {
+	if (typeof document === "undefined" || !supportsConstructedSheets()) return;
+	if (cssPathCleanupTimer != null) {
+		clearTimeout(cssPathCleanupTimer);
+		cssPathCleanupTimer = null;
+	}
+	if (!cssPathSheet) {
+		cssPathSheet = new CSSStyleSheet();
+		document.adoptedStyleSheets = [...document.adoptedStyleSheets, cssPathSheet];
+		usedKeyframeSlots = 0;
+		return;
+	}
+	if (usedKeyframeSlots >= CSS_KEYFRAME_SLOTS) clearCssPathSheetRules();
+}
+function claimKeyframeSlot() {
+	if (usedKeyframeSlots >= CSS_KEYFRAME_SLOTS) clearCssPathSheetRules();
+	return usedKeyframeSlots++;
+}
+function scheduleCssPathSheetCleanup() {
+	if (!cssPathSheet || cssPathSheet.cssRules.length === 0) return;
+	if (cssPathCleanupTimer != null) clearTimeout(cssPathCleanupTimer);
+	cssPathCleanupTimer = setTimeout(() => {
+		cssPathCleanupTimer = null;
+		if (document.documentElement.hasAttribute(COMPOSITED_CSS_ATTR) || document.documentElement.hasAttribute(LightboxDocumentDataAttributes.viewTransition)) return;
+		clearCssPathSheetRules();
+	}, 1500);
+}
+function insertCompositedKeyframes(rules) {
+	if (supportsConstructedSheets()) {
+		if (!cssPathSheet) prewarmCompositedCssSheet();
+		for (const rule of rules) cssPathSheet.insertRule(rule, cssPathSheet.cssRules.length);
+		return;
+	}
+	cssPathStyleEl?.release();
+	cssPathStyleEl = insertLibrarySheet(rules.join("\n"), "data-ramka-vt-composited-css");
+}
+const SNAPSHOT_ANCHOR = "inset: 0 auto auto 0 !important;";
+const GROUP_PSEUDO = `::view-transition-group(${VIEW_TRANSITION_NAME})`;
+const OLD_PSEUDO = `::view-transition-old(${VIEW_TRANSITION_NAME})`;
+const NEW_PSEUDO = `::view-transition-new(${VIEW_TRANSITION_NAME})`;
+function isCompositedMorphEnabled() {
+	return typeof window !== "undefined" && window.__RAMKA_VT_COMPOSITED__ !== false;
+}
+function isWebKit() {
+	return typeof window !== "undefined" && "GestureEvent" in window;
+}
+function keyframesCss(name, frames, prop, endpointDecls) {
+	const cssProp = prop === "borderRadius" ? "border-radius" : "transform";
+	return `@keyframes ${name} {
+${frames.map((f, i) => {
+		const extra = endpointDecls && (i === 0 || i === frames.length - 1) ? ` ${endpointDecls}` : "";
+		return `${(f.offset * 100).toFixed(3)}% { ${cssProp}: ${String(f[prop])};${extra} }`;
+	}).join("\n")}
+}`;
+}
+function ensureStyleInjected() {
+	ensureLibrarySheet("data-ramka-vt-composited-style", () => `
+:root[${COMPOSITED_ATTR}]${GROUP_PSEUDO} {
+  animation: none !important;
+  transform-origin: 0 0 !important;
+}
+:root[${COMPOSITED_ATTR}]:not([${LightboxDocumentDataAttributes.crossfade}])${OLD_PSEUDO},
+:root[${COMPOSITED_ATTR}]:not([${LightboxDocumentDataAttributes.crossfade}])${NEW_PSEUDO} {
+  width: auto !important;
+  height: auto !important;
+  ${SNAPSHOT_ANCHOR}
+  transform-origin: 0 0 !important;
+  animation: none !important;
+}
+`);
+}
+function ensureCompositedCssStaticRules() {
+	const timing = `
+  animation-duration: var(${LightboxDocumentCssVars.vtDuration}, ${VIEW_TRANSITION_PRESETS.default.duration}ms) !important;
+  animation-timing-function: linear !important;
+  animation-delay: 0s !important;
+  animation-fill-mode: both !important;`;
+	const slotRules = (slot) => {
+		const root = `:root[${COMPOSITED_CSS_ATTR}="${slot}"]`;
+		const hardCut = `${root}:not([${LightboxDocumentDataAttributes.crossfade}])`;
+		return `
+${root}${GROUP_PSEUDO} {
+  animation-name: ${keyframeName(CSS_KEYFRAMES.group, slot)}, ${keyframeName(CSS_KEYFRAMES.radius, slot)} !important;
+}
+${hardCut}${OLD_PSEUDO} {
+  animation-name: ${keyframeName(CSS_KEYFRAMES.old, slot)} !important;
+}
+${hardCut}${NEW_PSEUDO} {
+  animation-name: ${keyframeName(CSS_KEYFRAMES.new, slot)} !important;
+}`;
+	};
+	ensureLibrarySheet("data-ramka-vt-composited-css-static", () => `
+:root[${COMPOSITED_CSS_ATTR}]${GROUP_PSEUDO} {
+  transform-origin: 0 0 !important;${timing}
+}
+:root[${COMPOSITED_CSS_ATTR}]:not([${LightboxDocumentDataAttributes.crossfade}])${OLD_PSEUDO},
+:root[${COMPOSITED_CSS_ATTR}]:not([${LightboxDocumentDataAttributes.crossfade}])${NEW_PSEUDO} {
+  ${SNAPSHOT_ANCHOR}
+  transform-origin: 0 0 !important;${timing}
+}
+${Array.from({ length: CSS_KEYFRAME_SLOTS }, (_, slot) => slotRules(slot)).join("\n")}
+`);
+}
+const AXIS_EPS = .001;
+function parseScaleTranslate(value) {
+	if (typeof value !== "string") return null;
+	const v = value.trim();
+	let m = /^matrix\(([^)]+)\)$/.exec(v);
+	if (m) {
+		const p = m[1].split(",").map((n) => Number.parseFloat(n));
+		if (p.length !== 6 || p.some((n) => !Number.isFinite(n))) return null;
+		const [a, b, c, d, e, f] = p;
+		if (Math.abs(b) > AXIS_EPS || Math.abs(c) > AXIS_EPS || a <= 0 || d <= 0) return null;
+		return {
+			sx: a,
+			sy: d,
+			tx: e,
+			ty: f
+		};
+	}
+	m = /^matrix3d\(([^)]+)\)$/.exec(v);
+	if (m) {
+		const p = m[1].split(",").map((n) => Number.parseFloat(n));
+		if (p.length !== 16 || p.some((n) => !Number.isFinite(n))) return null;
+		if ([
+			p[1],
+			p[2],
+			p[3],
+			p[4],
+			p[6],
+			p[7],
+			p[8],
+			p[9],
+			p[11],
+			p[14]
+		].some((n) => Math.abs(n) > AXIS_EPS)) return null;
+		if (Math.abs(p[10] - 1) > AXIS_EPS || Math.abs(p[15] - 1) > AXIS_EPS) return null;
+		if (p[0] <= 0 || p[5] <= 0) return null;
+		return {
+			sx: p[0],
+			sy: p[5],
+			tx: p[12],
+			ty: p[13]
+		};
+	}
+	return null;
+}
+function parsePx(value) {
+	if (typeof value !== "string") return null;
+	const n = Number.parseFloat(value);
+	return Number.isFinite(n) && n > 0 ? n : null;
+}
+const ENDPOINT_CORRECTION_EPS_PX = 1.5;
+function correctFragmentedEndpoint(endpoint, w, h, el) {
+	if (!el.isConnected) return null;
+	if (Math.abs(endpoint.sx - 1) > AXIS_EPS || Math.abs(endpoint.sy - 1) > AXIS_EPS) return null;
+	let rect;
+	try {
+		rect = el.getBoundingClientRect();
+	} catch {
+		return null;
+	}
+	if (!(rect.width > 0 && rect.height > 0)) return null;
+	if (Math.abs(rect.width - w) > ENDPOINT_CORRECTION_EPS_PX || Math.abs(rect.height - h) > ENDPOINT_CORRECTION_EPS_PX) return null;
+	if (Math.abs(rect.left - endpoint.tx) <= ENDPOINT_CORRECTION_EPS_PX && Math.abs(rect.top - endpoint.ty) <= ENDPOINT_CORRECTION_EPS_PX) return null;
+	return {
+		sx: 1,
+		sy: 1,
+		tx: rect.left,
+		ty: rect.top
+	};
+}
+const fmt = (n) => Number(n.toFixed(4));
+function maybeUpgradeToCompositedMorph(transition, radii, triggerTarget) {
+	if (!isCompositedMorphEnabled()) return;
+	if (!transition.ready) return;
+	transition.ready.then(() => upgrade(transition, radii, triggerTarget ?? null)).catch(() => {});
+}
+function upgrade(transition, radii, triggerTarget) {
+	const docEl = document.documentElement;
+	const isCrossfade = docEl.hasAttribute(LightboxDocumentDataAttributes.crossfade);
+	if (typeof document.getAnimations !== "function") return;
+	const uaAnim = document.getAnimations().filter((a) => {
+		return a.effect?.pseudoElement === GROUP_PSEUDO;
+	}).find((a) => (a.animationName ?? "").startsWith("-ua-view-transition-group-anim"));
+	if (!uaAnim || !uaAnim.effect) return;
+	const effect = uaAnim.effect;
+	let uaKeyframes = [];
+	try {
+		uaKeyframes = effect.getKeyframes();
+	} catch {
+		uaKeyframes = [];
+	}
+	const fromFrame = uaKeyframes.find((kf) => (kf.computedOffset ?? kf.offset ?? 0) === 0);
+	if (!fromFrame) return;
+	let fromT = parseScaleTranslate(fromFrame.transform);
+	const w0 = parsePx(fromFrame.width);
+	const h0 = parsePx(fromFrame.height);
+	if (!fromT || w0 == null || h0 == null) return;
+	const uaTiming = effect.getComputedTiming();
+	const uaDuration = typeof uaTiming.duration === "number" ? uaTiming.duration : NaN;
+	if (!Number.isFinite(uaDuration) || uaDuration <= 0) return;
+	const { duration, ease } = morphTiming();
+	const uaElapsedRaw = uaAnim.currentTime;
+	const uaElapsed = typeof uaElapsedRaw === "number" && Number.isFinite(uaElapsedRaw) ? Math.max(0, Math.min(uaElapsedRaw, uaDuration)) : 0;
+	const toFrame = uaKeyframes.find((kf) => (kf.computedOffset ?? kf.offset) === 1);
+	let toT = toFrame ? parseScaleTranslate(toFrame.transform) : null;
+	let w1 = toFrame ? parsePx(toFrame.width) : null;
+	let h1 = toFrame ? parsePx(toFrame.height) : null;
+	if (!toT || w1 == null || h1 == null) {
+		uaAnim.pause();
+		uaAnim.currentTime = uaDuration;
+		const endStyle = getComputedStyle(docEl, GROUP_PSEUDO);
+		toT = parseScaleTranslate(endStyle.transform);
+		w1 = parsePx(endStyle.width);
+		h1 = parsePx(endStyle.height);
+		if (!toT || w1 == null || h1 == null) {
+			uaAnim.currentTime = 0;
+			uaAnim.play();
+			return;
+		}
+	}
+	if (triggerTarget && isWebKit()) {
+		const phase = docEl.getAttribute(LightboxDocumentDataAttributes.viewTransition);
+		if (phase === "opening") fromT = correctFragmentedEndpoint(fromT, w0, h0, triggerTarget) ?? fromT;
+		else if (phase === "closing") toT = correctFragmentedEndpoint(toT, w1, h1, triggerTarget) ?? toT;
+	}
+	const originStyle = getComputedStyle(docEl, GROUP_PSEUDO);
+	const originParts = originStyle.transformOrigin.split(" ").map((p) => Number.parseFloat(p));
+	const originBoxW = Number.parseFloat(originStyle.width);
+	const originBoxH = Number.parseFloat(originStyle.height);
+	const fx = Number.isFinite(originParts[0]) && Number.isFinite(originBoxW) && originBoxW > 0 ? originParts[0] / originBoxW : .5;
+	const fy = Number.isFinite(originParts[1]) && Number.isFinite(originBoxH) && originBoxH > 0 ? originParts[1] / originBoxH : .5;
+	uaAnim.cancel();
+	const useCssAnimations = isWebKit();
+	if (!useCssAnimations) {
+		ensureStyleInjected();
+		docEl.setAttribute(COMPOSITED_ATTR, "");
+	}
+	const rFrom = parseMorphRadiusList(radii?.from ?? "");
+	const rTo = parseMorphRadiusList(radii?.to ?? "");
+	const hasRadius = [...rFrom, ...rTo].some((r) => r > 0);
+	const steps = Math.min(120, Math.max(24, Math.round(duration / 8)));
+	const groupFrames = [];
+	const radiusFrames = [];
+	const oldFrames = [];
+	const newFrames = [];
+	const lerp = (a, b, q) => a + (b - a) * q;
+	const fromEnd = fromT;
+	const toEnd = toT;
+	const sampleAt = (q) => {
+		const w = lerp(w0, w1, q);
+		const h = lerp(h0, h1, q);
+		const sxm = lerp(fromEnd.sx, toEnd.sx, q);
+		const sym = lerp(fromEnd.sy, toEnd.sy, q);
+		const tx = lerp(fromEnd.tx, toEnd.tx, q);
+		const ty = lerp(fromEnd.ty, toEnd.ty, q);
+		const renderedW = w * sxm;
+		const renderedH = h * sym;
+		const left = tx + fx * w * (1 - sxm);
+		const top = ty + fy * h * (1 - sym);
+		let radius = null;
+		if (hasRadius) radius = compensatedMorphRadiusAt(rFrom, rTo, q, {
+			w0,
+			h0,
+			w,
+			h,
+			w1,
+			h1
+		});
+		const counter = (wi, hi) => {
+			const k = Math.max(w / wi, h / hi);
+			const dx = (w - k * wi) / 2 * w1 / w;
+			const dy = (h - k * hi) / 2 * h1 / h;
+			return `translate(${fmt(dx)}px, ${fmt(dy)}px) scale(${fmt(k * w1 / w)}, ${fmt(k * h1 / h)})`;
+		};
+		return {
+			group: `translate(${fmt(left)}px, ${fmt(top)}px) scale(${fmt(renderedW / w1)}, ${fmt(renderedH / h1)})`,
+			radius,
+			old: counter(w0, h0),
+			new: counter(w1, h1)
+		};
+	};
+	for (let i = 0; i <= steps; i++) {
+		const offset = i / steps;
+		const s = sampleAt(ease(offset));
+		groupFrames.push({
+			offset,
+			transform: s.group
+		});
+		if (hasRadius) radiusFrames.push({
+			offset,
+			borderRadius: s.radius
+		});
+		if (!isCrossfade) {
+			oldFrames.push({
+				offset,
+				transform: s.old
+			});
+			newFrames.push({
+				offset,
+				transform: s.new
+			});
+		}
+	}
+	const options = (pseudoElement) => ({
+		duration,
+		easing: "linear",
+		fill: "both",
+		pseudoElement
+	});
+	let created = [];
+	if (useCssAnimations) {
+		ensureCompositedCssStaticRules();
+		const slot = claimKeyframeSlot();
+		const keyframeRules = [keyframesCss(keyframeName(CSS_KEYFRAMES.group, slot), groupFrames, "transform"), keyframesCss(keyframeName(CSS_KEYFRAMES.radius, slot), hasRadius ? radiusFrames : [], "borderRadius")];
+		if (!isCrossfade) keyframeRules.push(keyframesCss(keyframeName(CSS_KEYFRAMES.old, slot), oldFrames, "transform", `width: ${fmt(w0)}px; height: ${fmt(h0)}px;`), keyframesCss(keyframeName(CSS_KEYFRAMES.new, slot), newFrames, "transform", `width: ${fmt(w1)}px; height: ${fmt(h1)}px;`));
+		insertCompositedKeyframes(keyframeRules);
+		docEl.setAttribute(COMPOSITED_CSS_ATTR, String(slot));
+	} else {
+		try {
+			created.push(docEl.animate(groupFrames, options(GROUP_PSEUDO)));
+			if (hasRadius) created.push(docEl.animate(radiusFrames, options(GROUP_PSEUDO)));
+			if (!isCrossfade) {
+				created.push(docEl.animate(oldFrames, options(OLD_PSEUDO)));
+				created.push(docEl.animate(newFrames, options(NEW_PSEUDO)));
+			}
+		} catch {
+			for (const a of created) a.cancel();
+			docEl.removeAttribute(COMPOSITED_ATTR);
+			uaAnim.currentTime = 0;
+			uaAnim.play();
+			return;
+		}
+		const now = document.timeline?.currentTime;
+		const resolvePendingSynchronously = isFirefox() && typeof now === "number";
+		for (const a of created) if (resolvePendingSynchronously) a.startTime = now - uaElapsed;
+		else if (uaElapsed > 0) a.currentTime = uaElapsed;
+	}
+	transition.finished.finally(() => {
+		for (const a of created) a.cancel();
+		docEl.removeAttribute(COMPOSITED_ATTR);
+		docEl.removeAttribute(COMPOSITED_CSS_ATTR);
+		scheduleCssPathSheetCleanup();
+	});
+}
+export { isCompositedMorphEnabled, maybeUpgradeToCompositedMorph, parseScaleTranslate, prewarmCompositedCssSheet };

@@ -1,0 +1,77 @@
+// src/highlight/shiki.ts
+/**
+* Use Shiki as a highlighter, `options` apply to every code block. A function creates the Shiki instance in
+* `loadLanguage()`, which loads the bundled languages and themes it needs.
+*/
+function createShikiHighlighter(shiki, shikiOptions) {
+	const { fallbackLanguage = "text", ...options } = shikiOptions;
+	let instance = typeof shiki === "function" ? void 0 : shiki;
+	let creating;
+	const fallbacks = /* @__PURE__ */ new Set();
+	function getCodeOptions({ lang, structure = options.structure, meta }) {
+		return {
+			...options,
+			lang: fallbacks.has(lang) ? fallbackLanguage : lang,
+			structure,
+			meta: options.meta ? {
+				...options.meta,
+				...meta
+			} : meta
+		};
+	}
+	async function getShiki() {
+		if (instance) return instance;
+		creating ??= Promise.resolve(shiki()).catch((error) => {
+			creating = void 0;
+			throw error;
+		});
+		return instance = await creating;
+	}
+	const loading = /* @__PURE__ */ new Map();
+	async function load(lang) {
+		const [highlighter, { isSpecialLang }] = await Promise.all([getShiki(), import("shiki/core")]);
+		await Promise.all([loadMissingTheme(highlighter, "theme" in options ? [options.theme] : Object.values(options.themes)), loadMissingLanguage(highlighter, [lang, fallbackLanguage])]);
+		if (!isSpecialLang(lang) && !highlighter.getLoadedLanguages().includes(lang)) fallbacks.add(lang);
+	}
+	return {
+		async loadLanguage(...langs) {
+			const tasks = [];
+			for (const lang of langs) {
+				let task = loading.get(lang);
+				if (!task) {
+					loading.set(lang, task = load(lang));
+					task.catch(() => loading.delete(lang));
+				}
+				tasks.push(task);
+			}
+			await Promise.all(tasks);
+		},
+		codeToHast(code, codeOptions) {
+			if (!instance) throw new Error("[Fumadocs] call `loadLanguage()` before highlighting.");
+			return instance.codeToHast(code, getCodeOptions(codeOptions));
+		},
+		override(overrides) {
+			return createShikiHighlighter(instance ?? getShiki, {
+				...shikiOptions,
+				...overrides
+			});
+		}
+	};
+}
+async function loadMissingTheme(highlighter, themes) {
+	const bundled = highlighter.getBundledThemes();
+	const loaded = highlighter.getLoadedThemes();
+	const missing = [];
+	for (const theme of themes) {
+		if (theme === void 0) continue;
+		if (typeof theme === "string" ? theme in bundled && !loaded.includes(theme) : theme.name === void 0 || !loaded.includes(theme.name)) missing.push(theme);
+	}
+	if (missing.length > 0) await highlighter.loadTheme(...missing);
+}
+async function loadMissingLanguage(highlighter, langs) {
+	const bundled = highlighter.getBundledLanguages();
+	const loaded = highlighter.getLoadedLanguages();
+	const missing = langs.filter((lang) => lang in bundled && !loaded.includes(lang));
+	if (missing.length > 0) await highlighter.loadLanguage(...missing);
+}
+export { createShikiHighlighter };

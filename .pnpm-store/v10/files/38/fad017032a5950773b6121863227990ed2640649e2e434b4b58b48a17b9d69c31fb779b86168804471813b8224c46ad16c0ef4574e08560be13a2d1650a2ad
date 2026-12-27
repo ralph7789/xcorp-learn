@@ -1,0 +1,77 @@
+"use client";
+import * as React from "react";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/use-touch-scroll-containment.js
+const DIRECTION_LOCK_DISTANCE = 6;
+function isScrollableOverflow(value) {
+	return value === "auto" || value === "scroll";
+}
+function canScrollVertically(el, deltaY) {
+	if (el.scrollHeight <= el.clientHeight) return false;
+	if (!isScrollableOverflow(getComputedStyle(el).overflowY)) return false;
+	if (deltaY > 0) return el.scrollTop > 0;
+	return el.scrollTop < el.scrollHeight - el.clientHeight - 1;
+}
+function chainCanScrollVertically(target, host, deltaY) {
+	let node = target instanceof Element ? target : null;
+	while (node && node !== host) {
+		if (node instanceof HTMLElement && canScrollVertically(node, deltaY)) return true;
+		node = node.parentElement;
+	}
+	return false;
+}
+function useTouchScrollContainment({ hostRef, disabled = false }) {
+	React.useEffect(() => {
+		if (disabled) return;
+		const host = hostRef.current;
+		if (!host) return;
+		let tracking = false;
+		let startX = 0;
+		let startY = 0;
+		let decision = "pending";
+		const reset = () => {
+			tracking = false;
+			decision = "pending";
+		};
+		const handleTouchStart = (event) => {
+			if (event.touches.length !== 1) {
+				reset();
+				return;
+			}
+			const touch = event.touches[0];
+			tracking = true;
+			decision = "pending";
+			startX = touch.clientX;
+			startY = touch.clientY;
+		};
+		const handleTouchMove = (event) => {
+			if (!tracking) return;
+			if (event.touches.length !== 1) {
+				decision = "allow";
+				return;
+			}
+			const touch = event.touches[0];
+			if (decision === "pending") {
+				const deltaX = touch.clientX - startX;
+				const deltaY = touch.clientY - startY;
+				if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < DIRECTION_LOCK_DISTANCE) return;
+				if (Math.abs(deltaX) > Math.abs(deltaY)) decision = "allow";
+				else decision = chainCanScrollVertically(event.target, host, deltaY) ? "allow" : "prevent";
+			}
+			if (decision === "prevent" && event.cancelable) event.preventDefault();
+		};
+		const handleTouchSettled = (event) => {
+			if (event.touches.length === 0) reset();
+		};
+		host.addEventListener("touchstart", handleTouchStart, { passive: true });
+		host.addEventListener("touchmove", handleTouchMove, { passive: false });
+		host.addEventListener("touchend", handleTouchSettled, { passive: true });
+		host.addEventListener("touchcancel", handleTouchSettled, { passive: true });
+		return () => {
+			host.removeEventListener("touchstart", handleTouchStart);
+			host.removeEventListener("touchmove", handleTouchMove);
+			host.removeEventListener("touchend", handleTouchSettled);
+			host.removeEventListener("touchcancel", handleTouchSettled);
+		};
+	}, [hostRef, disabled]);
+}
+export { useTouchScrollContainment };

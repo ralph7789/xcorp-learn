@@ -1,0 +1,10 @@
+import { ReactNode } from "react";
+import { Framework } from "./index.js";
+/**
+ * Fumadocs adapter for Tanstack Router/Start
+ */
+export declare function TanstackProvider({ children, Link: CustomLink, Image: CustomImage }: {
+  children: ReactNode;
+  Link?: Framework['Link'];
+  Image?: Framework['Image'];
+}): import("react").JSX.Element;

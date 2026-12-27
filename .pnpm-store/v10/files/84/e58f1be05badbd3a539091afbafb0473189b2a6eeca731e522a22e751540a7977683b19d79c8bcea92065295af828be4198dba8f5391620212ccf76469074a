@@ -1,0 +1,1 @@
+export { t as dynamicLoader } from "../dynamic-D_0tE-_X.js";

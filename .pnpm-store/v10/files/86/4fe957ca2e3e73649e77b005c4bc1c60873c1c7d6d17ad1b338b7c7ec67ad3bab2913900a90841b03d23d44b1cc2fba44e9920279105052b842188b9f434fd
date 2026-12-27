@@ -1,0 +1,8 @@
+import { Root } from "mdast";
+import { Transformer } from "unified";
+/**
+ * `<show when={...}>` renders its content when the condition holds, like `props.framework === 'next'` with the params of
+ * a page as props. The outputs of other plugins (TOC, structured data, Markdown) check the conditions too.
+ */
+declare function remarkShow(): Transformer<Root, Root>;
+export { remarkShow as t };

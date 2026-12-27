@@ -1,0 +1,2 @@
+import { n as remarkDirectiveAdmonition, t as RemarkDirectiveAdmonitionOptions } from "../remark-directive-admonition-DJ5ez6TM.js";
+export { RemarkDirectiveAdmonitionOptions, remarkDirectiveAdmonition };

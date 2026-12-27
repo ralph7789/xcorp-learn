@@ -1,0 +1,38 @@
+import { u as isStaticOutput } from "../code-output-Ss5gRFvq.js";
+import { m as stringifyHeadingId, n as esmScope, t as createCodeOutput } from "../utils-LdbzMUZc.js";
+// src/mdx-plugins/remark-llms.ts
+/**
+* Generate Markdown for LLMs from the authored source, other plugins can edit it with
+* `replaceSource()` from `fumadocs-core/mdx-plugins/stringifier`.
+*
+* Authored expressions and the branches of `<show>` are rendered from code.
+*/
+function remarkLLMs({ as = "_markdown", headingIds = true, _data = false, output, filterElement } = {}) {
+	return (tree, file) => {
+		const isStatic = isStaticOutput(file.data, output && output === "string");
+		const out = createCodeOutput(file, {
+			target: "markdown",
+			isStatic
+		});
+		const { s } = out;
+		const visit = (nodes) => {
+			for (const node of nodes) {
+				const visibility = filterElement?.(node) ?? true;
+				if (visibility === false) {
+					s.replace(node, "");
+					continue;
+				}
+				if ("children" in node) visit(node.children);
+				if (visibility === "children-only") s.replace(node, (s) => s.inner(node));
+				else if (node.type === "heading") stringifyHeadingId(out, node, headingIds && (isStatic ? void 0 : file.data._headingIds));
+				else out.edit(node);
+			}
+		};
+		visit(tree.children);
+		const text = s.stringify(tree).trim();
+		const value = text ? `${text}\n` : "";
+		tree.children.unshift(out.esm(isStatic ? `export const ${as} = ${out.toConcat(value)};` : out.markdownCode(as, value, esmScope(tree))));
+		if (_data) file.data.markdown = out.toStatic(value);
+	};
+}
+export { remarkLLMs };

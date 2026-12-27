@@ -1,0 +1,2 @@
+import "./remark-heading.js";
+export { t as remarkStructure, n as remarkStructureDefaultOptions, r as structure } from "../remark-structure-Cz_tySsT.js";

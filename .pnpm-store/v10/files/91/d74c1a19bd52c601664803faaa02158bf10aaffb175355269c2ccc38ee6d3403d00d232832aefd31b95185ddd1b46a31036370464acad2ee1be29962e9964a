@@ -1,0 +1,194 @@
+"use client";
+import { jsx, jsxs } from "react/jsx-runtime";
+import * as React from "react";
+import { LightboxMediaDataAttributes } from "./lightbox-data-attributes.js";
+import { useLightboxStyleNonce } from "./lightbox-csp.js";
+import { useOptionalLightboxItemContext } from "./lightbox-item.js";
+import { ensureLibrarySheet } from "./vt-style-sheets.js";
+import { HoistableStyle, REACT_SUPPORTS_STYLE_HOISTING } from "./react-style-hoisting.js";
+import { mergeProps } from "../render/merge-props.js";
+import { useRender } from "../render/use-render.js";
+// ../../node_modules/.pnpm/@ramka+react@0.1.0_react-dom@19.3.1_react@19.3.1__react@19.3.1/node_modules/@ramka/react/dist/lightbox/lightbox-media.js
+const MEDIA_FILL_MARKER = "data-ramka-media-fill";
+const LightboxMediaContext = React.createContext(null);
+const mediaStateAttributesMapping = { placeholder: (value) => value ? { "data-placeholder": "" } : null };
+function dimsFromImg(img) {
+	const w = Number(img.getAttribute("width")) || img.naturalWidth;
+	const h = Number(img.getAttribute("height")) || img.naturalHeight;
+	if (!(w > 0 && h > 0)) return null;
+	return {
+		width: w,
+		height: h
+	};
+}
+function fitBoxStyle(width, height) {
+	return {
+		width: `min(100cqw, calc(100cqh * ${width / height}))`,
+		aspectRatio: `${width} / ${height}`
+	};
+}
+const MEDIA_FILL_HOST = "[data-ramka-media]:not(#_)";
+const MEDIA_FILL_CSS = `${MEDIA_FILL_HOST} > img:not([data-ramka-media-poster]),${MEDIA_FILL_HOST} > video,${MEDIA_FILL_HOST} > canvas{width:100%;height:100%;min-width:0;min-height:0;}`;
+const LightboxMedia = React.forwardRef(function LightboxMedia2(props, forwardedRef) {
+	const { render, children, style, id: idProp, width: widthProp, height: heightProp, ...elementProps } = props;
+	const item = useOptionalLightboxItemContext();
+	const styleNonce = useLightboxStyleNonce();
+	const autoId = React.useId();
+	const mediaId = idProp ?? autoId;
+	const internalRef = React.useRef(null);
+	const [placeholder, setPlaceholder] = React.useState(false);
+	const [element, setElement] = React.useState(null);
+	const [autoDims, setAutoDims] = React.useState(null);
+	const wiredImageRef = React.useRef(null);
+	const width = widthProp ?? autoDims?.width;
+	const height = heightProp ?? autoDims?.height;
+	const hasFitBox = !!(width && height && width > 0 && height > 0);
+	const setMediaNode = React.useCallback((node) => {
+		internalRef.current = node;
+		setElement(node);
+		item?.registerMedia(node);
+		item?.registerPlaceholder(node ? setPlaceholder : null);
+		if (typeof forwardedRef === "function") forwardedRef(node);
+		else if (forwardedRef) forwardedRef.current = node;
+		if (!node && wiredImageRef.current) {
+			item?.imageRef(null);
+			wiredImageRef.current = null;
+		}
+	}, [
+		forwardedRef,
+		item,
+		setPlaceholder
+	]);
+	const managedPosterRef = React.useRef(null);
+	const clearManagedPoster = React.useCallback(() => {
+		const managed = managedPosterRef.current;
+		if (!managed) return;
+		managed.remove();
+		managedPosterRef.current = null;
+	}, []);
+	const syncImage = React.useCallback(() => {
+		const host = internalRef.current;
+		if (!host || !item) return;
+		const isManaged = (n) => n === managedPosterRef.current;
+		const direct = Array.from(host.children).find((n) => n instanceof HTMLImageElement && !isManaged(n));
+		const nested = Array.from(host.querySelectorAll("img")).find((n) => !isManaged(n));
+		const img = direct ?? nested ?? null;
+		if (img) {
+			clearManagedPoster();
+			const next = dimsFromImg(img);
+			setAutoDims((prev) => prev?.width === next?.width && prev?.height === next?.height ? prev : next);
+			if (img !== wiredImageRef.current) {
+				wiredImageRef.current = img;
+				item.imageRef(img);
+			}
+			return;
+		}
+		const video = host.querySelector("video");
+		const poster = video?.getAttribute("poster") || video?.poster || "";
+		if (video && poster) {
+			let managed = managedPosterRef.current;
+			if (!managed) {
+				managed = document.createElement("img");
+				managed.setAttribute("data-ramka-media-poster", "");
+				managed.alt = "";
+				managed.setAttribute("aria-hidden", "true");
+				const s = managed.style;
+				s.position = "absolute";
+				s.inset = "0";
+				s.width = "100%";
+				s.height = "100%";
+				s.opacity = "0";
+				s.pointerEvents = "none";
+				host.insertBefore(managed, host.firstChild);
+				managedPosterRef.current = managed;
+			}
+			const cs = getComputedStyle(video);
+			managed.style.objectFit = cs.objectFit === "contain" ? "contain" : "cover";
+			managed.style.objectPosition = cs.objectPosition || "center";
+			if (managed.getAttribute("src") !== poster) managed.src = poster;
+			setAutoDims((prev) => prev === null ? prev : null);
+			if (managed !== wiredImageRef.current) {
+				wiredImageRef.current = managed;
+				item.imageRef(managed);
+			}
+			return;
+		}
+		clearManagedPoster();
+		setAutoDims(null);
+		if (wiredImageRef.current) {
+			item.imageRef(null);
+			wiredImageRef.current = null;
+		}
+	}, [clearManagedPoster, item]);
+	React.useLayoutEffect(() => {
+		syncImage();
+		const host = internalRef.current;
+		if (!host) return;
+		const mo = new MutationObserver(syncImage);
+		mo.observe(host, {
+			childList: true,
+			subtree: true
+		});
+		return () => {
+			mo.disconnect();
+			clearManagedPoster();
+			if (wiredImageRef.current) {
+				item?.imageRef(null);
+				wiredImageRef.current = null;
+			}
+		};
+	}, [
+		clearManagedPoster,
+		item,
+		syncImage
+	]);
+	const state = React.useMemo(() => ({ placeholder }), [placeholder]);
+	const mediaContext = React.useMemo(() => ({ element }), [element]);
+	const structuralStyle = React.useMemo(() => {
+		const next = {
+			position: "relative",
+			flexShrink: 0,
+			display: "grid",
+			isolation: "isolate"
+		};
+		if (hasFitBox && width && height) Object.assign(next, fitBoxStyle(width, height));
+		return next;
+	}, [
+		hasFitBox,
+		height,
+		width
+	]);
+	React.useInsertionEffect(() => {
+		ensureLibrarySheet(MEDIA_FILL_MARKER, () => MEDIA_FILL_CSS);
+	}, []);
+	const rendered = useRender({
+		render,
+		ref: setMediaNode,
+		state,
+		stateAttributesMapping: mediaStateAttributesMapping,
+		props: mergeProps({
+			id: mediaId,
+			[LightboxMediaDataAttributes.media]: "",
+			...hasFitBox && width && height ? {
+				[LightboxMediaDataAttributes.width]: String(width),
+				[LightboxMediaDataAttributes.height]: String(height)
+			} : null,
+			style: {
+				...structuralStyle,
+				...style
+			}
+		}, elementProps, { children }),
+		defaultTagName: "div"
+	});
+	return /* @__PURE__ */ jsxs(LightboxMediaContext.Provider, {
+		value: mediaContext,
+		children: [REACT_SUPPORTS_STYLE_HOISTING ? /* @__PURE__ */ jsx(HoistableStyle, {
+			href: "ramka-media-fill",
+			precedence: "ramka",
+			nonce: styleNonce,
+			children: MEDIA_FILL_CSS
+		}) : null, rendered]
+	});
+});
+LightboxMedia.displayName = "LightboxMedia";
+export { LightboxMedia };

@@ -1,0 +1,592 @@
+"use client";
+import { distance } from "./gesture-shared.js";
+import * as React from "react";
+import { computeMomentumVelocity, doubleTapTargetZoom, invertElasticClamp, isTrackpadPinchWheel, pinchFingerAlignment, pinchMotionComponents, resolvePinchZoom, scaleZoom } from "./gesture-math.js";
+function useZoomGestures(containerRef, wrapperRef, config, actions, disabled, contentElementRef, currentZoom = 1, isScrollingRef, stageElementRef) {
+	const activePointers = React.useRef([]);
+	const lastPointerDown = React.useRef(0);
+	const hadPinch = React.useRef(false);
+	const rebasePanAfterPinch = React.useRef(false);
+	const TAP_MOVE_THRESHOLD = 10;
+	const DOUBLE_TAP_DISTANCE = 50;
+	const lastWasTap = React.useRef(false);
+	const lastTapPos = React.useRef(null);
+	const tapCandidate = React.useRef(false);
+	const tapStartPos = React.useRef(null);
+	const pendingDoubleTap = React.useRef(false);
+	const doubleTapFocal = React.useRef(null);
+	const pinchState = React.useRef(void 0);
+	const zoomingTimerRef = React.useRef(null);
+	const velocityTracker = React.useRef([]);
+	const VELOCITY_WINDOW = 100;
+	const MOMENTUM_THRESHOLD = 50;
+	const configRef = React.useRef(config);
+	configRef.current = config;
+	const actionsRef = React.useRef(actions);
+	actionsRef.current = actions;
+	const translateCoordinates = React.useCallback((event) => {
+		const el = containerRef.current;
+		if (!el) return [0, 0];
+		const rect = el.getBoundingClientRect();
+		return [event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2];
+	}, [containerRef]);
+	const capturePinchOrigin = React.useCallback((pts) => {
+		const d = distance(pts[0].clientX, pts[0].clientY, pts[1].clientX, pts[1].clientY);
+		const [c0x, c0y] = translateCoordinates(pts[0]);
+		const [c1x, c1y] = translateCoordinates(pts[1]);
+		const offsets = actionsRef.current.getOffsets();
+		return {
+			initialDistance: Math.max(d, 1),
+			initialZoom: actionsRef.current.getZoom(),
+			originCx: (c0x + c1x) / 2,
+			originCy: (c0y + c1y) / 2,
+			originOffsetX: offsets.x,
+			originOffsetY: offsets.y,
+			aId: pts[0].pointerId,
+			ax: pts[0].clientX,
+			ay: pts[0].clientY,
+			bId: pts[1].pointerId,
+			bx: pts[1].clientX,
+			by: pts[1].clientY,
+			zoomEngaged: false
+		};
+	}, [translateCoordinates]);
+	const clearPointer = React.useCallback((id) => {
+		const arr = activePointers.current;
+		const idx = arr.findIndex((p) => p.pointerId === id);
+		if (idx !== -1) arr.splice(idx, 1);
+	}, []);
+	const replacePointer = React.useCallback((event) => {
+		clearPointer(event.pointerId);
+		activePointers.current.push(event);
+	}, [clearPointer]);
+	const setZooming = React.useCallback((active) => {
+		const el = contentElementRef?.current;
+		if (!el) return;
+		if (active) {
+			if (zoomingTimerRef.current) {
+				clearTimeout(zoomingTimerRef.current);
+				zoomingTimerRef.current = null;
+			}
+			el.setAttribute("data-zooming", "");
+		} else zoomingTimerRef.current = setTimeout(() => {
+			el.removeAttribute("data-zooming");
+			zoomingTimerRef.current = null;
+		}, 350);
+	}, [contentElementRef]);
+	const abortZoomInteraction = React.useCallback(() => {
+		const { minZoom, maxZoom } = configRef.current;
+		const currentZoom2 = actionsRef.current.getZoom();
+		const zoomOutOfBounds = currentZoom2 < minZoom || currentZoom2 > maxZoom;
+		const needsSnap = pinchState.current != null || hadPinch.current || zoomOutOfBounds;
+		const hadZoomGesture = needsSnap || activePointers.current.length > 0;
+		activePointers.current.length = 0;
+		pinchState.current = void 0;
+		hadPinch.current = false;
+		rebasePanAfterPinch.current = false;
+		tapCandidate.current = false;
+		tapStartPos.current = null;
+		pendingDoubleTap.current = false;
+		doubleTapFocal.current = null;
+		lastWasTap.current = false;
+		lastTapPos.current = null;
+		lastPointerDown.current = 0;
+		velocityTracker.current.length = 0;
+		if (hadZoomGesture) {
+			actionsRef.current.setDragging(false);
+			setZooming(false);
+		}
+		if (needsSnap) actionsRef.current.snapToBounds();
+	}, [setZooming]);
+	const handlePointerDown = React.useCallback((event) => {
+		if (isScrollingRef?.current) {
+			abortZoomInteraction();
+			return;
+		}
+		const pointers = activePointers.current;
+		const { doubleClickDelay } = configRef.current;
+		const { getZoom } = actionsRef.current;
+		const zoom = getZoom();
+		if (event.pointerType === "mouse" && event.button !== 0 || !wrapperRef.current?.contains(event.target)) return;
+		if (contentElementRef?.current?.hasAttribute("data-pulling")) {
+			abortZoomInteraction();
+			return;
+		}
+		if (event.pointerType === "touch" && event.isPrimary && pointers.length > 0) {
+			pointers.length = 0;
+			pinchState.current = void 0;
+			hadPinch.current = false;
+			rebasePanAfterPinch.current = false;
+		}
+		if (pointers.length > 0) {
+			const newest = Math.max(...pointers.map((p) => p.timeStamp));
+			if (event.timeStamp - newest > 500) {
+				pointers.length = 0;
+				pinchState.current = void 0;
+				hadPinch.current = false;
+				rebasePanAfterPinch.current = false;
+			}
+		}
+		if (pointers.length > 0 && zoom <= 1 && !tapCandidate.current) return;
+		if (zoom > 1) {
+			event.stopPropagation();
+			actionsRef.current.catchSettle();
+			actionsRef.current.setDragging(true);
+			setZooming(true);
+		}
+		const now = event.timeStamp;
+		const prevTap = lastTapPos.current;
+		const tapDist = prevTap ? Math.hypot(event.clientX - prevTap.x, event.clientY - prevTap.y) : 0;
+		pendingDoubleTap.current = pointers.length === 0 && lastWasTap.current && now - lastPointerDown.current < doubleClickDelay && tapDist < DOUBLE_TAP_DISTANCE;
+		doubleTapFocal.current = pendingDoubleTap.current ? translateCoordinates(event) : null;
+		lastPointerDown.current = now;
+		if (pointers.length === 0) {
+			tapCandidate.current = true;
+			tapStartPos.current = {
+				x: event.clientX,
+				y: event.clientY
+			};
+		} else {
+			tapCandidate.current = false;
+			tapStartPos.current = null;
+		}
+		replacePointer(event);
+		if (pointers.length === 2) {
+			if (isScrollingRef?.current) {
+				abortZoomInteraction();
+				return;
+			}
+			lastPointerDown.current = 0;
+			tapCandidate.current = false;
+			tapStartPos.current = null;
+			pendingDoubleTap.current = false;
+			doubleTapFocal.current = null;
+			if (actionsRef.current.isZoomAnimating()) {
+				actionsRef.current.whenZoomAnimationSettled(() => {
+					const pts = activePointers.current;
+					if (pts.length !== 2 || pinchState.current || isScrollingRef?.current) return;
+					actionsRef.current.stopZoomSnap();
+					actionsRef.current.setDragging(true);
+					setZooming(true);
+					pinchState.current = capturePinchOrigin(pts);
+					hadPinch.current = true;
+					rebasePanAfterPinch.current = false;
+					velocityTracker.current.length = 0;
+				});
+				return;
+			}
+			actionsRef.current.cancelZoomAnimation();
+			actionsRef.current.stopZoomSnap();
+			actionsRef.current.setDragging(true);
+			setZooming(true);
+			pinchState.current = capturePinchOrigin(pointers);
+			hadPinch.current = true;
+			rebasePanAfterPinch.current = false;
+			velocityTracker.current.length = 0;
+		}
+	}, [
+		wrapperRef,
+		contentElementRef,
+		isScrollingRef,
+		translateCoordinates,
+		replacePointer,
+		setZooming,
+		abortZoomInteraction,
+		capturePinchOrigin
+	]);
+	const handlePointerMove = React.useCallback((event) => {
+		if (isScrollingRef?.current) {
+			abortZoomInteraction();
+			return;
+		}
+		if (contentElementRef?.current?.hasAttribute("data-pulling")) {
+			abortZoomInteraction();
+			return;
+		}
+		const pointers = activePointers.current;
+		const { getZoom, changeOffsets, applyPinchPan } = actionsRef.current;
+		const zoom = getZoom();
+		const existing = pointers.find((p) => p.pointerId === event.pointerId);
+		if (tapCandidate.current && tapStartPos.current) {
+			const dx = event.clientX - tapStartPos.current.x;
+			const dy = event.clientY - tapStartPos.current.y;
+			if (Math.hypot(dx, dy) > TAP_MOVE_THRESHOLD) {
+				tapCandidate.current = false;
+				tapStartPos.current = null;
+				if (zoom <= 1 && pointers.length <= 1 && !hadPinch.current && !pinchState.current) {
+					pointers.length = 0;
+					return;
+				}
+			}
+		}
+		if (pointers.length === 2 && pinchState.current) {
+			event.stopPropagation();
+			replacePointer(event);
+			const origin = pinchState.current;
+			const currentDist = distance(pointers[0].clientX, pointers[0].clientY, pointers[1].clientX, pointers[1].clientY);
+			const [c0x, c0y] = translateCoordinates(pointers[0]);
+			const [c1x, c1y] = translateCoordinates(pointers[1]);
+			const a = pointers.find((p) => p.pointerId === origin.aId) ?? pointers[0];
+			const b = pointers.find((p) => p.pointerId === origin.bId) ?? pointers[1];
+			const alignment = pinchFingerAlignment(origin.ax, origin.ay, a.clientX, a.clientY, origin.bx, origin.by, b.clientX, b.clientY);
+			const { pan: panTravel } = pinchMotionComponents(origin.ax, origin.ay, a.clientX, a.clientY, origin.bx, origin.by, b.clientX, b.clientY);
+			const resolved = resolvePinchZoom({
+				initialZoom: origin.initialZoom,
+				initialDistance: origin.initialDistance,
+				currentDistance: currentDist,
+				engaged: origin.zoomEngaged,
+				alignment,
+				panTravel
+			});
+			if (resolved.engaged && !origin.zoomEngaged) {
+				origin.zoomEngaged = true;
+				origin.initialDistance = resolved.baselineDistance;
+			}
+			applyPinchPan(resolved.zoom, {
+				zoom: origin.initialZoom,
+				offsetX: origin.originOffsetX,
+				offsetY: origin.originOffsetY,
+				cx: origin.originCx,
+				cy: origin.originCy
+			}, {
+				x: (c0x + c1x) / 2,
+				y: (c0y + c1y) / 2
+			}, event.pointerType === "touch");
+			const now = event.timeStamp;
+			const tracker = velocityTracker.current;
+			tracker.push({
+				x: (pointers[0].clientX + pointers[1].clientX) / 2,
+				y: (pointers[0].clientY + pointers[1].clientY) / 2,
+				t: now
+			});
+			while (tracker.length > 0 && now - tracker[0].t > VELOCITY_WINDOW) tracker.shift();
+			return;
+		}
+		if (zoom > 1 && existing) {
+			event.stopPropagation();
+			if (pointers.length === 1) {
+				if (actionsRef.current.isZoomAnimating()) {
+					replacePointer(event);
+					return;
+				}
+				if (rebasePanAfterPinch.current) {
+					rebasePanAfterPinch.current = false;
+					hadPinch.current = false;
+					velocityTracker.current.length = 0;
+					replacePointer(event);
+					return;
+				}
+				const isTouch = event.pointerType === "touch";
+				changeOffsets((existing.clientX - event.clientX) / zoom, (existing.clientY - event.clientY) / zoom, true, isTouch);
+				const now = event.timeStamp;
+				const tracker = velocityTracker.current;
+				tracker.push({
+					x: event.clientX,
+					y: event.clientY,
+					t: now
+				});
+				while (tracker.length > 0 && now - tracker[0].t > VELOCITY_WINDOW) tracker.shift();
+			}
+			replacePointer(event);
+		}
+	}, [
+		replacePointer,
+		translateCoordinates,
+		isScrollingRef,
+		abortZoomInteraction,
+		contentElementRef
+	]);
+	const handlePointerUp = React.useCallback((event) => {
+		const pointers = activePointers.current;
+		if (!pointers.some((p) => p.pointerId === event.pointerId)) return;
+		const leavingPinch = pointers.length >= 2 && pointers.some((p) => p.pointerId === event.pointerId);
+		if (leavingPinch) pinchState.current = void 0;
+		clearPointer(event.pointerId);
+		if (leavingPinch && activePointers.current.length === 1) {
+			actionsRef.current.startZoomSnap();
+			rebasePanAfterPinch.current = true;
+		}
+		if (activePointers.current.length === 0) {
+			rebasePanAfterPinch.current = false;
+			const pullActive = contentElementRef?.current?.hasAttribute("data-pulling") || contentElementRef?.current?.hasAttribute("data-pull-dismissing");
+			const wasTap = tapCandidate.current && !pullActive;
+			const wasPinch = hadPinch.current;
+			if (pendingDoubleTap.current && wasTap && !wasPinch) {
+				pendingDoubleTap.current = false;
+				const focal = doubleTapFocal.current;
+				doubleTapFocal.current = null;
+				lastWasTap.current = false;
+				lastTapPos.current = null;
+				lastPointerDown.current = 0;
+				tapCandidate.current = false;
+				tapStartPos.current = null;
+				actionsRef.current.setDragging(false);
+				const { minZoom: minZoom2, maxZoom: maxZoom2, zoomStep } = configRef.current;
+				const zoom = actionsRef.current.getZoom();
+				const targetZoom = doubleTapTargetZoom(zoom, minZoom2, maxZoom2, zoomStep);
+				const runDoubleTap = () => {
+					setZooming(true);
+					if (focal) actionsRef.current.changeZoom(targetZoom, false, focal[0], focal[1]);
+					else actionsRef.current.changeZoom(targetZoom, false);
+					setZooming(false);
+				};
+				actionsRef.current.whenZoomAnimationSettled(runDoubleTap);
+				return;
+			}
+			pendingDoubleTap.current = false;
+			doubleTapFocal.current = null;
+			lastWasTap.current = wasTap;
+			if (wasTap) lastTapPos.current = {
+				x: event.clientX,
+				y: event.clientY
+			};
+			else lastTapPos.current = null;
+			tapCandidate.current = false;
+			tapStartPos.current = null;
+			hadPinch.current = false;
+			const { minZoom, maxZoom } = configRef.current;
+			const releaseZoom = actionsRef.current.getZoom();
+			const zoomOutOfBounds = releaseZoom < minZoom || releaseZoom > maxZoom;
+			const tracker = velocityTracker.current;
+			let coasting = false;
+			if (releaseZoom > 1 || zoomOutOfBounds) {
+				const touch = event.pointerType === "touch";
+				const last = tracker[tracker.length - 1];
+				const vel = last != null && event.timeStamp - last.t <= VELOCITY_WINDOW ? computeMomentumVelocity(tracker, releaseZoom, MOMENTUM_THRESHOLD) : null;
+				coasting = actionsRef.current.momentumPan(vel?.vx ?? 0, vel?.vy ?? 0, touch);
+			}
+			if (!coasting && (wasPinch || zoomOutOfBounds)) {
+				actionsRef.current.snapToBounds();
+				coasting = actionsRef.current.isSettling();
+			}
+			actionsRef.current.setDragging(false);
+			if (!coasting && !actionsRef.current.isSettling()) actionsRef.current.commitPose();
+			tracker.length = 0;
+			setZooming(false);
+		}
+	}, [
+		clearPointer,
+		setZooming,
+		contentElementRef
+	]);
+	const hasSafariGesturesRef = React.useRef(typeof window !== "undefined" && "GestureEvent" in window);
+	const gestureActiveRef = React.useRef(false);
+	const physicalCtrlRef = React.useRef(false);
+	const wheelPinchRef = React.useRef(null);
+	const wheelPinchSnapTimerRef = React.useRef(null);
+	const clearWheelPinchTimer = React.useCallback(() => {
+		if (wheelPinchSnapTimerRef.current == null) return;
+		clearTimeout(wheelPinchSnapTimerRef.current);
+		wheelPinchSnapTimerRef.current = null;
+	}, []);
+	const dropWheelPinchSession = React.useCallback(() => {
+		clearWheelPinchTimer();
+		wheelPinchRef.current = null;
+	}, [clearWheelPinchTimer]);
+	const handleWheel = React.useCallback((event) => {
+		if (isScrollingRef?.current) return;
+		const { scrollToZoom, wheelSensitivity } = configRef.current;
+		const { getZoom, changeZoom, changeOffsets } = actionsRef.current;
+		const zoom = getZoom();
+		if (actionsRef.current.isZoomAnimating()) {
+			dropWheelPinchSession();
+			if (!hasSafariGesturesRef.current || zoom > 1 || scrollToZoom) event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		if (event.ctrlKey && !gestureActiveRef.current || scrollToZoom) {
+			if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+				event.preventDefault();
+				event.stopPropagation();
+				const focal = translateCoordinates(event);
+				if (isTrackpadPinchWheel(event.ctrlKey, physicalCtrlRef.current)) {
+					let session = wheelPinchRef.current;
+					if (!session) {
+						actionsRef.current.catchSettle();
+						const { minZoom, maxZoom } = configRef.current;
+						session = { unconstrainedZoom: invertElasticClamp(actionsRef.current.getZoom(), minZoom, maxZoom) };
+						wheelPinchRef.current = session;
+					}
+					session.unconstrainedZoom = scaleZoom(session.unconstrainedZoom, -event.deltaY, wheelSensitivity);
+					changeZoom(session.unconstrainedZoom, true, ...focal, true);
+					clearWheelPinchTimer();
+					wheelPinchSnapTimerRef.current = setTimeout(() => {
+						wheelPinchSnapTimerRef.current = null;
+						wheelPinchRef.current = null;
+						if (!actionsRef.current.isZoomAnimating()) actionsRef.current.snapToBounds();
+					}, 120);
+				} else {
+					dropWheelPinchSession();
+					changeZoom(scaleZoom(zoom, -event.deltaY, wheelSensitivity), true, ...focal);
+				}
+				return;
+			}
+		}
+		if (zoom > 1) {
+			event.preventDefault();
+			event.stopPropagation();
+			if (!scrollToZoom) changeOffsets(event.deltaX / zoom, event.deltaY / zoom);
+		}
+	}, [
+		translateCoordinates,
+		isScrollingRef,
+		clearWheelPinchTimer,
+		dropWheelPinchSession
+	]);
+	React.useEffect(() => {
+		if (disabled) return;
+		const onDown = (event) => {
+			if (event.key === "Control") physicalCtrlRef.current = true;
+		};
+		const onUp = (event) => {
+			if (event.key === "Control") physicalCtrlRef.current = false;
+		};
+		const onReset = () => {
+			physicalCtrlRef.current = false;
+		};
+		window.addEventListener("keydown", onDown, true);
+		window.addEventListener("keyup", onUp, true);
+		window.addEventListener("blur", onReset);
+		return () => {
+			window.removeEventListener("keydown", onDown, true);
+			window.removeEventListener("keyup", onUp, true);
+			window.removeEventListener("blur", onReset);
+			physicalCtrlRef.current = false;
+		};
+	}, [disabled]);
+	React.useEffect(() => {
+		if (disabled) return;
+		const el = containerRef.current;
+		if (!el) return;
+		el.addEventListener("pointerdown", handlePointerDown);
+		el.addEventListener("pointermove", handlePointerMove);
+		el.addEventListener("pointerup", handlePointerUp);
+		el.addEventListener("pointercancel", handlePointerUp);
+		const onPointerUpCapture = (event) => {
+			if (!activePointers.current.some((p) => p.pointerId === event.pointerId)) return;
+			handlePointerUp(event);
+		};
+		document.addEventListener("pointerup", onPointerUpCapture, true);
+		document.addEventListener("pointercancel", onPointerUpCapture, true);
+		return () => {
+			el.removeEventListener("pointerdown", handlePointerDown);
+			el.removeEventListener("pointermove", handlePointerMove);
+			el.removeEventListener("pointerup", handlePointerUp);
+			el.removeEventListener("pointercancel", handlePointerUp);
+			document.removeEventListener("pointerup", onPointerUpCapture, true);
+			document.removeEventListener("pointercancel", onPointerUpCapture, true);
+		};
+	}, [
+		disabled,
+		containerRef,
+		handlePointerDown,
+		handlePointerMove,
+		handlePointerUp
+	]);
+	const needsNonPassiveWheel = hasSafariGesturesRef.current ? currentZoom > 1 || config.scrollToZoom : true;
+	React.useEffect(() => {
+		if (disabled) return;
+		const el = stageElementRef?.current ?? contentElementRef?.current ?? containerRef.current;
+		if (!el) return;
+		el.addEventListener("wheel", handleWheel, {
+			passive: !needsNonPassiveWheel,
+			capture: true
+		});
+		return () => {
+			el.removeEventListener("wheel", handleWheel, { capture: true });
+		};
+	}, [
+		disabled,
+		stageElementRef,
+		contentElementRef,
+		containerRef,
+		handleWheel,
+		needsNonPassiveWheel
+	]);
+	const useGestureEventZoom = hasSafariGesturesRef.current && typeof navigator !== "undefined" && navigator.maxTouchPoints === 0;
+	React.useEffect(() => {
+		if (disabled || !useGestureEventZoom) return;
+		const el = stageElementRef?.current ?? contentElementRef?.current ?? containerRef.current;
+		if (!el) return;
+		let initialZoom = 1;
+		let deferredForAnimation = false;
+		const onGestureStart = (e) => {
+			e.preventDefault();
+			if (isScrollingRef?.current) return;
+			gestureActiveRef.current = true;
+			deferredForAnimation = actionsRef.current.isZoomAnimating();
+			if (deferredForAnimation) initialZoom = actionsRef.current.getZoom();
+			else {
+				actionsRef.current.catchSettle();
+				const { minZoom, maxZoom } = configRef.current;
+				initialZoom = invertElasticClamp(actionsRef.current.getZoom(), minZoom, maxZoom);
+			}
+		};
+		const onGestureChange = (e) => {
+			e.preventDefault();
+			if (!gestureActiveRef.current || isScrollingRef?.current) {
+				gestureActiveRef.current = false;
+				return;
+			}
+			const scale = e.scale;
+			if (typeof scale !== "number") return;
+			if (deferredForAnimation) {
+				if (actionsRef.current.isZoomAnimating()) return;
+				deferredForAnimation = false;
+				const { minZoom, maxZoom } = configRef.current;
+				initialZoom = invertElasticClamp(actionsRef.current.getZoom(), minZoom, maxZoom) / Math.max(scale, 1e-6);
+			}
+			const target = initialZoom * scale;
+			const [cx, cy] = translateCoordinates(e);
+			actionsRef.current.changeZoom(target, true, cx, cy, true);
+		};
+		const onGestureEnd = (e) => {
+			e.preventDefault();
+			if (!gestureActiveRef.current) return;
+			gestureActiveRef.current = false;
+			if (deferredForAnimation) {
+				deferredForAnimation = false;
+				return;
+			}
+			actionsRef.current.snapToBounds();
+		};
+		el.addEventListener("gesturestart", onGestureStart);
+		el.addEventListener("gesturechange", onGestureChange);
+		el.addEventListener("gestureend", onGestureEnd);
+		return () => {
+			el.removeEventListener("gesturestart", onGestureStart);
+			el.removeEventListener("gesturechange", onGestureChange);
+			el.removeEventListener("gestureend", onGestureEnd);
+		};
+	}, [
+		disabled,
+		containerRef,
+		contentElementRef,
+		stageElementRef,
+		translateCoordinates,
+		isScrollingRef,
+		useGestureEventZoom
+	]);
+	React.useEffect(() => {
+		const ptrs = activePointers.current;
+		const contentEl = contentElementRef?.current;
+		return () => {
+			ptrs.length = 0;
+			lastPointerDown.current = 0;
+			hadPinch.current = false;
+			pinchState.current = void 0;
+			rebasePanAfterPinch.current = false;
+			if (zoomingTimerRef.current) {
+				clearTimeout(zoomingTimerRef.current);
+				zoomingTimerRef.current = null;
+			}
+			if (wheelPinchSnapTimerRef.current != null) {
+				clearTimeout(wheelPinchSnapTimerRef.current);
+				wheelPinchSnapTimerRef.current = null;
+			}
+			wheelPinchRef.current = null;
+			contentEl?.removeAttribute("data-zooming");
+		};
+	}, [disabled, contentElementRef]);
+}
+export { useZoomGestures };

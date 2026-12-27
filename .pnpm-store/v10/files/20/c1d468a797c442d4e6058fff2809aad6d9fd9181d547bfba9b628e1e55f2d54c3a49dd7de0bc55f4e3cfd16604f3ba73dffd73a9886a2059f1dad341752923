@@ -1,0 +1,7 @@
+import { ComponentProps, ReactNode } from "react";
+import { LayoutTab } from "../../shared/index.js";
+export interface TabDropdownProps extends ComponentProps<'button'> {
+  placeholder?: ReactNode;
+  tabs: LayoutTab[];
+}
+export declare function TabDropdown({ tabs: allTabs, placeholder, className, ...props }: TabDropdownProps): import("react").JSX.Element | undefined;

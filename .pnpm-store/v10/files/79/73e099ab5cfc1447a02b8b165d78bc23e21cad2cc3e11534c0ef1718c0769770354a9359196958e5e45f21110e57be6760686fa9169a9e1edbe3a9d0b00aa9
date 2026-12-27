@@ -1,0 +1,64 @@
+import { parse } from "yaml";
+import { a as compileCode } from "./adapter-DXCmGp3J.js";
+import path from "node:path";
+// src/loaders/meta.ts
+/** the data of a meta file in JSON or YAML */
+function parseData(filePath, source) {
+	try {
+		if (filePath.endsWith(".json")) return JSON.parse(source);
+		if (filePath.endsWith(".yaml")) return parse(source);
+	} catch (e) {
+		throw new Error(`invalid data in ${filePath}`, { cause: e });
+	}
+	throw new Error("Unknown file type " + filePath);
+}
+/** meta files of a collection are imported with the macro id of the collection */
+function isCollectionFile({ query }) {
+	return typeof query.macro_id === "string";
+}
+const codeRegex = /\.[jt]sx?$/;
+/**
+* load meta files, fallback to bundler's built-in plugins for other files. A meta file in code runs in the app, the
+* runtime reads its data from its exports.
+*/
+function createMetaLoader(resolve = {}) {
+	const { json: resolveJson = "js" } = resolve;
+	function onMeta(source, filePath) {
+		if (codeRegex.test(filePath)) return {
+			moduleType: "js",
+			code: compileCode(source, filePath.endsWith("x") ? "tsx" : "ts")
+		};
+		const value = parseData(filePath, source);
+		return resolveJson === "json" && filePath.endsWith(".json") ? {
+			moduleType: "json",
+			code: JSON.stringify(value)
+		} : {
+			moduleType: "js",
+			code: `export default ${JSON.stringify(value)}`
+		};
+	}
+	return {
+		async load(input) {
+			if (!isCollectionFile(input)) return null;
+			return onMeta(await input.getSource(), input.filePath);
+		},
+		bun: { load(source, input) {
+			if (isCollectionFile(input)) {
+				const out = onMeta(source, input.filePath);
+				return {
+					contents: out.code,
+					loader: out.moduleType
+				};
+			}
+			if (codeRegex.test(input.filePath)) return {
+				contents: source,
+				loader: path.extname(input.filePath).slice(1)
+			};
+			return {
+				loader: "object",
+				exports: parseData(input.filePath, source)
+			};
+		} }
+	};
+}
+export { createMetaLoader as t };
